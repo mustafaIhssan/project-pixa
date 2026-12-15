@@ -525,7 +525,8 @@ export function saveHistory() {
         bytes = assemble(meta, await Promise.all(arrays.map(deflate)));
       ui.historyDropped = meta.dropped;
       await storedHistory(d.id, bytes).catch(() => {});
-      if (!ui.online) return;
+      // A project not yet on the host has no version: its first save sends the history.
+      if (!ui.online || !version) return;
       try {
         await api('history?' + new URLSearchParams({ id: d.id, session }), bytes);
       } catch (e) {
