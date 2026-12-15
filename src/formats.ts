@@ -314,7 +314,7 @@ function bounds(p: Uint32Array, w: number, h: number) {
 
 /**
  * Writes every frame of every animation, one tag per animation (name, range, direction
- * and repeat 0 to loop or 1 to play once) with frame durations. Frames that share a cel
+ * and repeat 0 to loop, or 1 to play once, 2 for a ping-pong pass there and back) with frame durations. Frames that share a cel
  * are written as Aseprite linked cels. Layers keep opacity, blend mode, visibility and
  * lock; groups become group layers. Masks are applied to the pixels. Returns notices for
  * what Aseprite cannot hold.
@@ -383,7 +383,8 @@ export function encodeAseprite(d: Doc) {
       .num(from)
       .num(from + an.frames.length - 1)
       .num(Math.max(0, ASE_DIRECTIONS.indexOf(an.direction)), 1)
-      .num(an.loop ? 0 : 1)
+      // Aseprite counts a ping-pong pass each way, so playing once there and back is 2.
+      .num(an.loop ? 0 : an.direction === 'Ping-pong' ? 2 : 1)
       .pad(6)
       .pad(4);
     aseString(tags, an.name);
