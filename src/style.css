@@ -484,6 +484,46 @@ aside .active {
   outline: 1px solid white;
   box-shadow: 0 0 0 2px #0009;
 }
+/* Inbetween light table: the midpoint outline over the art and the side panels. */
+.paper svg.midline {
+  position: absolute;
+  overflow: visible;
+  z-index: 2;
+}
+.midline path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 3px;
+  stroke: #0009;
+}
+.midline path + path {
+  stroke-width: 1.5px;
+  stroke: #fff;
+  stroke-dasharray: 4 3;
+}
+.lightsides {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+.lightsides figure {
+  position: absolute;
+  margin: 0;
+}
+.lightsides canvas {
+  display: block;
+  opacity: 0.5;
+  image-rendering: pixelated;
+  outline: 1px dashed #ffffff40;
+}
+.lightsides figcaption {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
+}
 .dock {
   width: var(--dock);
   position: relative;
@@ -1341,6 +1381,13 @@ footer code {
 .tlbar .budget {
   padding: 0 6px;
   color: #f7b86b;
+}
+.tlhead button.rangeedits {
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.tlhead button.rangeedits small {
+  font-size: 11px;
 }
 button.flip svg {
   transform: rotate(180deg);

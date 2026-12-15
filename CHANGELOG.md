@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Escape closes the onion skin and animation menus in the timeline even while one of their fields has focus.
 - Soft brush strokes keep full strength along their length instead of fading behind the last dab.
 - Erasing at low opacity always reaches full transparency instead of leaving near-invisible pixels.
 - PSD files store and read layers bottom to top, so exports open correctly in Photoshop and imports keep their stack order and clipping.
@@ -33,6 +34,10 @@
 - Onion skinning with O: frames before in red and after in blue, 1 to 5 each side, adjustable opacity and an option to wrap a looping animation. It is drawn under the artwork and never exported.
 - The Preview window is now a player with play and pause, an animation choice, direction, loop, 1–8× zoom, background choice, and a frame strip whose durations can be typed or dragged, with an FPS field for the selected frames.
 - Used Colors counts all frames, This animation or This frame.
+- Edits across frames: with several frames selected in the timeline, the Move tool (dragging and the new arrow-key nudges), Image → Offset…, Flip horizontal, Flip vertical and Rotate 90° change every selected frame in one undo step. Linked cels and Same in every frame layers change once, and locked layers are skipped. The timeline shows "Edits apply to N frames" with a toggle to edit one frame. Drawing always changes only the current frame.
+- Replace colors and Hue shift gain a Selected frames scope, chosen by default while several frames are selected.
+- Inbetween light table (Shift+O, Animation → Light table): the previous and next frames at 50%, overlaid under the artwork or side by side, with an optional dashed midpoint outline. Looping animations wrap at their ends. It is never artwork, hides during playback and takes turns with onion skin.
+- With the Move tool, arrow keys move the layer's pixels (or the selected ones) by 1 pixel, or 10 with Shift.
 
 - Animation foundation: projects hold several named animations of frames with their own durations, direction, loop and pivots. Frames can share linked cels, and Layer properties → Same in every frame keeps one cel throughout each animation. Adding, duplicating, deleting, merging and flattening layers work frame by frame.
 - PIXA version 2 stores frames and each unique cel once. Version 1 projects open as one animation with one frame. Undo history keeps frames.

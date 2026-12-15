@@ -34,11 +34,13 @@ export type Animation = {
   pivot?: [number, number];
   frames: Frame[];
 };
-export type Scope = 'All frames' | 'This animation' | 'This frame';
+export type Scope = 'All frames' | 'This animation' | 'This frame' | 'Selected frames';
 export type At = { a: number; f: number };
 
 export const DIRECTIONS: Direction[] = ['Forward', 'Reverse', 'Ping-pong'];
 export const SCOPES: Scope[] = ['All frames', 'This animation', 'This frame'];
+/** Scopes for commands that change pixels: also the frames selected in the timeline. */
+export const EDIT_SCOPES: Scope[] = [...SCOPES, 'Selected frames'];
 export const DEFAULT_DURATION = 100;
 export const MAX_DURATION = 65535;
 /** Unique cel pixels above this show a one-time warning. */
@@ -795,10 +797,17 @@ export function acrossFrames(d: Doc, perFrame: (frame: Doc) => Doc): Doc {
 // ---------------------------------------------------------------------------
 // Color operations across frames
 
-/** The frames a scope covers, as [animation, frame] pairs. */
-export function framesIn(d: Doc, scope: Scope = 'All frames'): At[] {
+/**
+ * The frames a scope covers, as [animation, frame] pairs. 'Selected frames' covers the
+ * picked frame indices of the current animation (the current frame when none are given).
+ */
+export function framesIn(d: Doc, scope: Scope = 'All frames', picked?: number[]): At[] {
   const cur = at(d),
     out: At[] = [];
+  if (scope === 'Selected frames') {
+    const n = d.animations![cur.a].frames.length;
+    return sorted(picked?.length ? picked : [cur.f], n).map((f) => ({ a: cur.a, f }));
+  }
   d.animations!.forEach((an, a) =>
     an.frames.forEach((_, f) => {
       if (scope === 'All frames' || (a === cur.a && (scope === 'This animation' || f === cur.f)))
@@ -811,13 +820,19 @@ export function framesIn(d: Doc, scope: Scope = 'All frames'): At[] {
 /**
  * Maps every cel in scope through fn once. fn gets the cel and its layer and returns the
  * cel unchanged (same object or arrays) to leave it. A cel linked into frames outside
- * the scope changes there too, because it is one image.
+ * the scope changes there too, because it is one image. picked lists the frames of the
+ * current animation for the 'Selected frames' scope.
  */
-export function mapCels(d: Doc, fn: (c: Cel, layer: Layer) => Cel, scope: Scope = 'All frames'): Doc {
+export function mapCels(
+  d: Doc,
+  fn: (c: Cel, layer: Layer) => Cel,
+  scope: Scope = 'All frames',
+  picked?: number[],
+): Doc {
   d = syncFrame(d);
   const done = new Set<string>();
   let cels: Record<string, Cel> | null = null;
-  for (const { a, f } of framesIn(d, scope)) {
+  for (const { a, f } of framesIn(d, scope, picked)) {
     const fr = d.animations![a].frames[f];
     for (const l of d.layers) {
       const id = celId(fr, l.id),
@@ -832,6 +847,77 @@ export function mapCels(d: Doc, fn: (c: Cel, layer: Layer) => Cel, scope: Scope 
 }
 
 /**
+ * Edits across a frame range: applies fn to the cels of the given layers in the given
+ * frames of animation a, as one change. Each unique cel is changed once, even when it is
+ * linked into several of the frames, so a "Same in every frame" layer changes once too.
+ * Locked and unknown layers are skipped. fn gets the cel and its layer and returns it
+ * unchanged (same object or arrays) to leave it; it must not change arrays in place. An
+ * empty cel is passed as the shared transparent array and stays empty unless fn returns
+ * pixels or a mask, which then become a new cel (shared by every frame for a "Same in
+ * every frame" layer). A cel linked into frames outside the list changes there too,
+ * because it is one image. Returns a new document showing the same frame.
+ */
+export function mapFrames(
+  d: Doc,
+  a: number,
+  frames: number[],
+  layerIds: string[],
+  fn: (c: Cel, layer: Layer) => Cel,
+): Doc {
+  d = syncFrame(d);
+  const an = d.animations![a];
+  if (!an) return d;
+  const picked = sorted(frames, an.frames.length),
+    layers = d.layers.filter((l) => layerIds.includes(l.id) && !l.locked);
+  if (!picked.length || !layers.length) return d;
+  const n = d.w * d.h,
+    done = new Set<string>(),
+    // New cels for layers that were empty, by frame, and the one for each still layer.
+    added = new Map<number, Record<string, string>>(),
+    still = new Map<string, string | null>();
+  let cels: Record<string, Cel> | null = null;
+  for (const f of picked) {
+    const fr = an.frames[f];
+    for (const l of layers) {
+      const id = celId(fr, l.id),
+        c = celOf(d, id);
+      if (c) {
+        if (done.has(id!)) continue;
+        done.add(id!);
+        const out = fn(c, l);
+        if (out !== c && (out.p !== c.p || out.mask !== c.mask)) (cels ??= { ...d.cels })[id!] = out;
+        continue;
+      }
+      let fresh: string | null | undefined = l.still ? still.get(l.id) : undefined;
+      if (fresh === undefined) {
+        const empty: Cel = { p: blankPixels(n) },
+          out = fn(empty, l);
+        fresh = null;
+        if (out !== empty && (out.mask || (out.p.length === n && !isEmpty(out.p)))) {
+          fresh = uid();
+          (cels ??= { ...d.cels })[fresh] = out;
+        }
+        if (l.still) still.set(l.id, fresh);
+      }
+      if (fresh) added.set(f, { ...added.get(f), [l.id]: fresh });
+    }
+  }
+  if (!cels) return d;
+  let next = an;
+  if (added.size) {
+    next = {
+      ...an,
+      frames: an.frames.map((fr, f) =>
+        added.has(f) ? { ...fr, cels: { ...fr.cels, ...added.get(f) } } : fr,
+      ),
+    };
+    // A still layer that gained a cel uses it in every frame of the animation.
+    if ([...still.values()].some(Boolean)) next = restill(d, next, next.frames[picked[0]]);
+  }
+  return finish({ ...d, cels, animations: next === an ? d.animations : replaceAnimation(d, a, next) });
+}
+
+/**
  * Colors used by the layers that pass the filter in the frames of a scope, counted per
  * pixel like counts() in engine.ts. Linked cels count once.
  */
@@ -840,11 +926,12 @@ export function colorsIn(
   filter: (l: Layer) => boolean = () => true,
   scope: Scope = 'All frames',
   sel?: Uint8Array | null,
+  picked?: number[],
 ) {
   d = ensureAnimation(d);
   const m = new Map<number, number>(),
     done = new Set<string>();
-  for (const { a, f } of framesIn(d, scope)) {
+  for (const { a, f } of framesIn(d, scope, picked)) {
     const fr = d.animations![a].frames[f];
     for (const l of d.layers) {
       const id = celId(fr, l.id),

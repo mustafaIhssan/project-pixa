@@ -24,10 +24,12 @@ import {
 } from './frames';
 import { onionSettings } from './onion';
 import { pausePlayback, togglePlay } from './player';
-import { selectedFrames, toggleTimeline } from './timeline';
+import { selectedFrames, setLightTable, setOnion, toggleTimeline } from './timeline';
+import { lightTableSettings } from './lighttable';
 import { duplicate, merge, remove } from './layers';
 import { nudgeSelection, selectionCommand } from './selectdialogs';
 import { resampleSaved } from './selection';
+import { acrossRange } from './rangeedit';
 import { addReference, toggleReferences } from './references';
 import {
   bitmap,
@@ -51,7 +53,7 @@ import {
   ui,
   undo,
 } from './session';
-import { commands, fit, isolate, region, zoom } from './stage';
+import { commands, fit, isolate, nudgeMove, region, zoom } from './stage';
 import { starter } from './starter';
 import { settleTransform, startTransform } from './transformbox';
 import { toggleSymmetry } from './symmetryguide';
@@ -114,6 +116,7 @@ const binds = {
   'New blank frame': 'Alt+Shift+F',
   'Delete frame': 'Alt+Delete',
   'Onion skin': 'O',
+  'Light table': 'Shift+O',
   Timeline: '',
 };
 export const shortcuts = () => ({ ...binds, ...ui.opts.bindings });
@@ -220,6 +223,7 @@ export const menus = {
     'Delete frame',
     'New animation',
     'Onion skin',
+    'Light table',
     'Timeline',
   ],
   Window: [
@@ -268,6 +272,12 @@ export function transform(sx = 1, sy = 1, angle = 0, dx = 0, dy = 0) {
     );
   // A selected group or multi-selection transforms together around the same box.
   const others = ui.mask ? [] : (ui.multi || []).filter((id: string) => id !== doc.active);
+  // With several frames selected, every selected frame turns the same way in one step.
+  const mask = ui.mask && !!current(doc).mask,
+    range = acrossRange(doc, [doc.active, ...others], (c, l) =>
+      l.id !== doc.active || !mask ? { ...c, p: move(c.p) } : c.mask ? { ...c, mask: move(c.mask) } : c,
+    );
+  if (range) return commit('Transform', range, doc, null);
   commit('Transform', editLayers(editPixels(doc, move(target())), others, move), doc, null);
 }
 export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
@@ -476,8 +486,15 @@ export function run(cmd: string) {
       break;
     case 'Onion skin': {
       const o = onionSettings(ui.opts.onion);
-      opt({ onion: { ...o, on: !o.on } });
+      setOnion({ on: !o.on });
       if (!o.on && frameTotal(doc) < 2) notify('Onion skin shows other frames · add one with New frame');
+      break;
+    }
+    case 'Light table': {
+      const lt = lightTableSettings(ui.opts.lightTable);
+      setLightTable({ on: !lt.on });
+      if (!lt.on && doc.animations[at(doc).a].frames.length < 2)
+        notify('The light table shows the frames on each side · add one with New frame');
       break;
     }
     case 'Timeline':
@@ -615,8 +632,9 @@ window.addEventListener('keydown', (e) => {
   // Enter on a focused button presses that button instead of playing.
   if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, a, [contenteditable]')) return;
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
-  // With a selection tool and a selection, arrows move the outline before navigating cells.
-  if (/^(Shift\+)?Arrow/.test(key) && nudgeSelection(e.key, e.shiftKey)) {
+  // With a selection tool and a selection, arrows move the outline before navigating cells,
+  // and with the Move tool they move pixels.
+  if (/^(Shift\+)?Arrow/.test(key) && (nudgeSelection(e.key, e.shiftKey) || nudgeMove(e.key, e.shiftKey))) {
     e.preventDefault();
     return;
   }

@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { at, celId, celOf, colorsIn, framesIn, frameTotal, mapCels, SCOPES, type Scope } from './animation';
+import {
+  at,
+  celId,
+  celOf,
+  colorsIn,
+  EDIT_SCOPES,
+  framesIn,
+  frameTotal,
+  mapCels,
+  SCOPES,
+  type Scope,
+} from './animation';
 import {
   channels,
   clamp,
@@ -34,6 +45,8 @@ import {
   ui,
   work,
 } from './session';
+import { rangeFrames } from './rangeedit';
+import { selectedFrames } from './timeline';
 import { B, Check, Choice, I, Num, Range } from './widgets';
 export const scopes = ['Document', 'Visible', 'Layer', 'Selected layers', 'Selection'];
 const inScope = (d, l, scope) =>
@@ -264,8 +277,10 @@ export function Swatches({ quick = false }) {
 export function Replace() {
   const [base] = useState(doc),
     [scope, S] = useState(ui.scope),
-    // Which frames change: All frames, This animation or This frame.
-    [frames, F] = useState<Scope>('All frames'),
+    // Which frames change: All frames, This animation, This frame or Selected frames. With
+    // several frames selected and range editing on, the selection is the default.
+    [picked] = useState(() => rangeFrames()),
+    [frames, F] = useState<Scope>(picked ? 'Selected frames' : 'All frames'),
     [tol, T] = useState(0),
     [h, H] = useState(0),
     [sat, A] = useState(0),
@@ -288,9 +303,10 @@ export function Replace() {
     let map = {},
       only = scope === 'Selection' ? sel : null,
       chosen = (l) => !l.locked && inScope(base, l, scope);
-    for (let { c } of colorsIn(base, (l) => inScope(base, l, scope), frames, only))
+    const list = picked || selectedFrames();
+    for (let { c } of colorsIn(base, (l) => inScope(base, l, scope), frames, only, list))
       if (match(col(c))) map[c] = mode === 'Replace' ? to : hex(shift(col(c), h, sat / 100, v / 100, abs));
-    const next = mapCels(base, (c, l) => (chosen(l) ? { ...c, p: remap(c.p, map, only) } : c), frames);
+    const next = mapCels(base, (c, l) => (chosen(l) ? { ...c, p: remap(c.p, map, only) } : c), frames, list);
     preview({
       ...next,
       palette: base.indexed
@@ -305,7 +321,7 @@ export function Replace() {
           <i key={c} className="chip" style={{ background: c }} />
         ))}
         <Choice value={scope} items={scopes} on={S} />
-        <Choice title="Frames" value={frames} items={SCOPES} on={F} />
+        <Choice title="Frames" value={frames} items={EDIT_SCOPES} on={F} />
       </div>
       <Choice value={mode} items={['Replace', 'Hue shift']} on={M} />
       {mode === 'Replace' ? (

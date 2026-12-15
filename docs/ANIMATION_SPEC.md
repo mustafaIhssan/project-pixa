@@ -30,8 +30,8 @@ PIXA version 2. project.json gains `animations` with frames that reference cels 
 - **Frame stepping:** `,`/`.` keys, arrow keys in the timeline, and a two-finger horizontal swipe in Canvas mode.
 - **Play on canvas:** the canvas plays the animation, and drawing pauses it.
 - **Preview window:** the existing floating Preview becomes the player. It has play/pause, an animation choice, 1–8× zoom, background, direction and loop. A frame strip edits durations by typing or dragging. An FPS field sets the duration of all selected frames.
-- **Edits across frames:** Move, Offset, Flip and Recolor can apply to a range of selected frames in one undo step.
-- **Inbetween light table:** on a frame between two key frames, both neighbors are shown at 50%, side by side or overlaid, with an optional midpoint outline. It never creates pixels.
+- **Edits across frames:** Move, Offset, Flip and Recolor can apply to a range of selected frames in one undo step. The timeline shows how many frames edits apply to, with a toggle back to the current frame. Drawing strokes always change only the current frame.
+- **Inbetween light table:** on a frame between two key frames, both neighbors are shown at 50%, side by side or overlaid, with an optional midpoint outline. It never creates pixels. Looping animations wrap at their ends, it hides during playback, and it takes turns with onion skin: turning one on turns the other off.
 - **Color tools** (Replace colors, Hue shift, Palette swap, variations, Recolor) apply to all frames by default. A scope chooses All frames, This animation or This frame. Used Colors gains a **Frame** scope.
 - **Viewing devices** see the editor's current frame, and can scrub and play the last saved version locally.
 
@@ -48,6 +48,7 @@ All are rebindable in Edit → Shortcuts.
 | Alt+Shift+F | New blank frame |
 | Alt+Delete | Delete frame |
 | O | Onion skin |
+| Shift+O | Light table |
 | Alt+↑ / Alt+↓ | Previous / next animation |
 
 ## Export and interchange

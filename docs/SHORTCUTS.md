@@ -21,7 +21,7 @@
 | Delete or Backspace | Clear |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, paste in place (Ctrl+V also pastes images from other apps) |
 | Tab / Q / Esc | Hide panels, radial menu, cancel |
-| Arrow keys / Shift+Arrow | Move the selection outline 1 or 10 px with a selection tool, otherwise navigate isolated sprite cells |
+| Arrow keys / Shift+Arrow | Move the selection outline 1 or 10 px with a selection tool, move pixels 1 or 10 px with the Move tool (in every selected frame), otherwise navigate isolated sprite cells |
 | Ctrl+click layer thumbnail | Select layer pixels (Shift adds, Alt subtracts, both intersect) |
 | Enter | Play or pause the animation on the canvas (when the canvas has focus and no transform, dialog or text field is active) |
 | , / . | Previous or next frame |
@@ -30,6 +30,7 @@
 | Alt+F / Alt+Shift+F | New frame (copy of the current one), new blank frame |
 | Alt+Delete | Delete the selected frames |
 | O | Onion skin |
+| Shift+O | Light table: the previous and next frames at 50% |
 | Arrow keys / Shift+Arrow (timeline focused) | Step frames or animations, extend the frame selection |
 | Ctrl+C / Ctrl+V / Delete (timeline focused) | Copy, paste or delete the selected frames |
 | Two-finger swipe left or right (Canvas mode) | Next or previous frame |

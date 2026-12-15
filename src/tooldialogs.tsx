@@ -1,26 +1,38 @@
 import { useState } from 'react';
 import { col, current, nearest } from './engine';
 import { commit, doc, modal, notify, patchLayer, sel, ui } from './session';
+import { acrossRange, rangeFrames } from './rangeedit';
 import { region } from './stage';
 import { offsetPixels, outline } from './tools';
 import { B, Choice, Num } from './widgets';
 // Image → Offset…: shift the active layer, or every selected layer, with wraparound inside
-// the sheet or the isolated cell. Masks move with their layers. One undo step.
+// the sheet or the isolated cell, in every selected frame. Masks move with their layers.
+// One undo step.
 export function Offset() {
   const r = region(),
     [dx, X] = useState(r[2] >> 1),
-    [dy, Y] = useState(r[3] >> 1);
+    [dy, Y] = useState(r[3] >> 1),
+    frames = rangeFrames();
   function apply() {
     const ids = [doc.active, ...(ui.multi || [])],
       chosen = doc.layers.filter((l) => ids.includes(l.id) && !l.locked);
     if (!chosen.length) return notify('Layer locked');
     const move = (p: Uint32Array) => offsetPixels(p, doc.w, r, dx, dy);
-    commit('Offset', {
-      ...doc,
-      layers: doc.layers.map((l) =>
-        chosen.includes(l) ? { ...l, p: move(l.p), mask: l.mask && move(l.mask) } : l,
-      ),
-    });
+    // With several frames selected, each selected frame's cels move the same way.
+    const range = acrossRange(
+      doc,
+      chosen.map((l) => l.id),
+      (c) => (c.mask ? { p: move(c.p), mask: move(c.mask) } : { p: move(c.p) }),
+    );
+    commit(
+      'Offset',
+      range || {
+        ...doc,
+        layers: doc.layers.map((l) =>
+          chosen.includes(l) ? { ...l, p: move(l.p), mask: l.mask && move(l.mask) } : l,
+        ),
+      },
+    );
     if (chosen.length < ids.length) notify('Locked layers were skipped');
     modal();
   }
@@ -29,6 +41,7 @@ export function Offset() {
       <Num label="Horizontal" min={-r[2]} max={r[2]} value={dx} on={X} />
       <Num label="Vertical" min={-r[3]} max={r[3]} value={dy} on={Y} />
       <small>Pixels that leave one edge wrap to the opposite edge.</small>
+      {frames && <small>Applies to the {frames.length} selected frames.</small>}
       <div className="row">
         <B
           on={() => {
