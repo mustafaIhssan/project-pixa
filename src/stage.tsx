@@ -1,0 +1,766 @@
+import React, { useLayoutEffect } from 'react';
+import {
+  canvas,
+  cell,
+  clamp,
+  col,
+  composite,
+  current,
+  flood,
+  hex,
+  line,
+  mix,
+  nearest,
+  pixels,
+  rgb,
+} from './engine';
+import {
+  commit,
+  doc,
+  editable,
+  editPixels,
+  notify,
+  preview,
+  render,
+  sel,
+  select,
+  set,
+  target,
+  ui,
+  undoClick,
+} from './session';
+export let execute: (cmd: string) => void;
+export function commands(fn) {
+  execute = fn;
+}
+let clickCandidate: any;
+let stage: HTMLDivElement,
+  art: HTMLCanvasElement,
+  overlay: HTMLCanvasElement,
+  drag: any,
+  space = false,
+  timer,
+  gesture: any,
+  frame = 0;
+const fingers = new Map<number, number[]>();
+export const region = () => (ui.isolated == null ? [0, 0, doc.w, doc.h] : cell(doc.sheet, ui.isolated));
+export function fit() {
+  let [, , w, h] = region(),
+    s = Math.min((stage.clientWidth - 64) / w, (stage.clientHeight - 60) / h);
+  set({ ox: 0, oy: 0, angle: 0, zoom: s >= 1 ? Math.floor(s) : Math.max(0.025, s) });
+}
+function coords(x, y) {
+  let b = stage.getBoundingClientRect(),
+    u = x - b.x - b.width / 2 - ui.ox,
+    v = y - b.y - b.height / 2 - ui.oy,
+    a = (-ui.angle * Math.PI) / 180,
+    [l, t, w, h] = region();
+  return [
+    l + w / 2 + (u * Math.cos(a) - v * Math.sin(a)) / ui.zoom,
+    t + h / 2 + (v * Math.cos(a) + u * Math.sin(a)) / ui.zoom,
+  ];
+}
+export function zoom(z: number, x?: number, y?: number) {
+  z = clamp(z, 0.02, 128);
+  if (x != null) {
+    let b = stage.getBoundingClientRect(),
+      k = 1 - z / ui.zoom;
+    ui.ox += (x - b.left - b.width / 2 - ui.ox) * k;
+    ui.oy += (y - b.top - b.height / 2 - ui.oy) * k;
+  }
+  set({ zoom: z });
+}
+export function isolate(i: number | null) {
+  ui.isolated = i;
+  select();
+  fit();
+}
+export function redraw() {
+  if (!frame)
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      draw();
+    });
+}
+let last, oldArt;
+function draw() {
+  if (!art || !doc) return;
+  if (last !== doc || drag || oldArt !== art) {
+    composite(doc, art, drag?.damage);
+    if (drag) drag.damage = null;
+    last = doc;
+    oldArt = art;
+  }
+  let g = overlay.getContext('2d'),
+    { w, h } = doc;
+  g.clearRect(0, 0, w, h);
+  if (sel || ui.hover) {
+    let match = ui.hover ? col(ui.hover) & 0xffffff : null;
+    g.fillStyle = 'rgba(182,160,255,.33)';
+    if (sel) for (let i = 0; i < sel.length; i++) if (sel[i]) g.fillRect(i % w, (i / w) | 0, 1, 1);
+    if (ui.hover) {
+      g.fillStyle = 'rgba(10,10,20,.65)';
+      g.fillRect(0, 0, w, h);
+      for (let l of doc.layers)
+        l.p.forEach((v, i) => {
+          if (v >>> 24 && (v & 0xffffff) === match) g.clearRect(i % w, (i / w) | 0, 1, 1);
+        });
+    }
+  }
+  if (ui.mask && current(doc).mask) {
+    g.fillStyle = '#ff407488';
+    current(doc).mask.forEach((v, i) => {
+      if (!v) g.fillRect(i % w, (i / w) | 0, 1, 1);
+    });
+  }
+  let mini = document.querySelector<HTMLCanvasElement>('#mini');
+  if (mini) {
+    let ctx = mini.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(art, 0, 0);
+  }
+}
+export function pick(x, y) {
+  if (x >= 0 && y >= 0 && x < doc.w && y < doc.h) {
+    let [r, g, b, a] = art.getContext('2d').getImageData(x, y, 1, 1).data;
+    if (a) set({ fg: hex(rgb(r, g, b)), chosen: [] });
+  }
+}
+function inside(x, y) {
+  let [l, t, w, h] = region();
+  return x >= l && y >= t && x < l + w && y < t + h;
+}
+function apply(x: number, y: number, pressure: number) {
+  const {
+      start: [a, b],
+      p,
+      base,
+      tool,
+      c,
+      original,
+      path,
+    } = drag,
+    { w, h, indexed } = base,
+    L = current(base);
+  const size = clamp(Math.round(ui.size * (ui.pressureSize ? pressure : 1)), 1, 256),
+    alpha = (ui.opacity / 100) * (ui.pressureOpacity ? pressure : 1);
+  const paint = (x, y, v = c, opacity = alpha) => {
+    if (!inside(x, y)) return;
+    let i = y * w + x,
+      old = original[i];
+    if ((sel && !sel[i]) || (L.alpha && !(old >>> 24))) return;
+    if (['Pencil', 'Eraser', 'Brush'].includes(tool)) {
+      let a = drag.damage || (drag.damage = [x, y, x + 1, y + 1]);
+      a[0] = Math.min(x - 2, a[0]);
+      a[1] = Math.min(y - 2, a[1]);
+      a[2] = Math.max(x + 3, a[2]);
+      a[3] = Math.max(y + 3, a[3]);
+    }
+    if (tool === 'Eraser') {
+      if (!L.alpha)
+        p[i] = opacity >= 1 ? 0 : (old & 0xffffff) | (Math.round((old >>> 24) * (1 - opacity)) << 24);
+      return;
+    }
+    if (ui.mask) v = 0xffffffff;
+    let t = L.alpha ? (old >>> 24) / 255 : opacity + ((old >>> 24) / 255) * (1 - opacity),
+      n = opacity >= 1 ? v : mix(old, v, L.alpha ? opacity : opacity / (t || 1));
+    if (indexed) n = nearest(n, drag.palette);
+    p[i] = (n & 0xffffff) | (Math.round(t * 255) << 24);
+  };
+  function brush(x, y) {
+    let stamp = ui.stamp;
+    if (stamp && tool === 'Brush') {
+      stamp.data.forEach((v, i) => {
+        if (v >>> 24)
+          paint(
+            x + (i % stamp.w) - (stamp.w >> 1),
+            y + ((i / stamp.w) | 0) - (stamp.h >> 1),
+            v,
+            (alpha * (v >>> 24)) / 255,
+          );
+      });
+      return;
+    }
+    for (let i = 0; i < size; i++)
+      for (let j = 0; j < size; j++) {
+        let r = (Math.hypot(i - (size - 1) / 2, j - (size - 1) / 2) * 2) / size;
+        if (ui.stroke !== 'Square' && r > 1) continue;
+        let u = x + i - (size >> 1),
+          v = y + j - (size >> 1);
+        if (ui.dither && (u + v) & 1) continue;
+        paint(u, v, c, alpha * (ui.stroke === 'Soft' ? 1 - r : 1));
+      }
+  }
+  function stamp(x, y) {
+    brush(x, y);
+    const u = (ui.axisX ?? w) * 1 - x - 1,
+      v = (ui.axisY ?? h) * 1 - y - 1;
+    if (['X', 'Both'].includes(ui.axis)) brush(u, y);
+    if (['Y', 'Both'].includes(ui.axis)) brush(x, v);
+    if (ui.axis === 'Both') brush(u, v);
+  }
+  let left = Math.min(a, x),
+    top = Math.min(b, y),
+    rw = Math.abs(x - a),
+    rh = Math.abs(y - b);
+  if (['Marquee', 'Oval select', 'Lasso', 'Polygon select', 'Crop'].includes(tool)) {
+    let m = canvas(w, h),
+      g = m.getContext('2d');
+    g.fillStyle = 'white';
+    if (tool === 'Lasso' || tool === 'Polygon select') {
+      path.push([x, y]);
+      for (let [u, v] of path) g.lineTo(u + 0.5, v + 0.5);
+      g.closePath();
+      g.fill();
+    } else if (tool === 'Oval select') {
+      g.beginPath();
+      g.ellipse(left + (rw + 1) / 2, top + (rh + 1) / 2, (rw + 1) / 2, (rh + 1) / 2, 0, 0, 7);
+      g.fill();
+    } else g.fillRect(left, top, rw + 1, rh + 1);
+    select(Uint8Array.from(pixels(m), (v, i) => (inside(i % w, (i / w) | 0) && v >>> 24 > 120 ? 1 : 0)));
+    return;
+  }
+  if (['Pencil', 'Brush', 'Eraser'].includes(tool)) {
+    line(drag.prev[0], drag.prev[1], x, y, (u, v) => {
+      let z = path.at(-1),
+        q = path.at(-2);
+      if (z && Math.hypot(z[0] - u, z[1] - v) < ui.spacing) return;
+      if (
+        ui.perfect &&
+        size === 1 &&
+        q &&
+        Math.abs(q[0] - u) === 1 &&
+        Math.abs(q[1] - v) === 1 &&
+        Math.abs(q[0] - z[0]) + Math.abs(q[1] - z[1]) === 1 &&
+        Math.abs(z[0] - u) + Math.abs(z[1] - v) === 1
+      ) {
+        let i = z[1] * w + z[0];
+        p[i] = original[i];
+        path.pop();
+      }
+      stamp(u, v);
+      path.push([u, v]);
+    });
+  } else {
+    p.set(original);
+    if (tool === 'Fill' || tool === 'Wand' || tool === 'Select color') {
+      let m = flood(
+        original,
+        w,
+        b * w + a,
+        ui.tol,
+        ui.global || tool === 'Select color',
+        tool === 'Fill' ? sel : null,
+      );
+      m.forEach((v, i) => {
+        if (v && !inside(i % w, (i / w) | 0)) m[i] = 0;
+      });
+      if (tool !== 'Fill') {
+        select(m);
+        return;
+      }
+      m.forEach((v, i) => {
+        if (v) paint(i % w, (i / w) | 0);
+      });
+    }
+    if (tool === 'Move') {
+      let dx = x - a,
+        dy = y - b,
+        m = drag.selection;
+      original.forEach((v, i) => {
+        if ((!m || m[i]) && inside(i % w, (i / w) | 0)) p[i] = 0;
+      });
+      let next = m && new Uint8Array(m.length);
+      original.forEach((v, i) => {
+        let u = i % w,
+          t = (i / w) | 0,
+          j = i + dx + dy * w;
+        if ((!m || m[i]) && inside(u, t) && inside(u + dx, t + dy)) {
+          if (v) p[j] = v;
+          if (next) next[j] = 1;
+        }
+      });
+      if (next) select(next);
+    }
+    if (tool === 'Gradient') {
+      let dx = x - a,
+        dy = y - b;
+      for (let i = 0; i < p.length; i++) {
+        let u = i % w,
+          v = (i / w) | 0,
+          t = clamp(((u - a) * dx + (v - b) * dy) / (dx * dx + dy * dy || 1));
+        paint(
+          u,
+          v,
+          mix(c, col(ui.bg), ui.dither ? clamp(Math.round(t * 5 + (((u + v) % 2) - 0.5) * 0.65) / 5) : t),
+        );
+      }
+    }
+    if (tool === 'Line') line(a, b, x, ui.iso ? b + Math.sign(y - b) * Math.round(rw / 2) : y, stamp);
+    if (tool === 'Rectangle') {
+      for (let j = top; j <= top + rh; j++)
+        if (ui.filled || j === top || j === top + rh) line(left, j, left + rw, j, stamp);
+        else {
+          stamp(left, j);
+          stamp(left + rw, j);
+        }
+    }
+    if (tool === 'Ellipse') {
+      let n = Math.ceil(Math.PI * (rw + rh + 1));
+      for (let i = 0; i < n; i++) {
+        let t = (i * 2 * Math.PI) / n,
+          u = Math.round(left + (rw * (1 + Math.cos(t))) / 2),
+          v = Math.round(top + (rh * (1 + Math.sin(t))) / 2);
+        if (ui.filled) line(u, v, left + rw * 1 - u + left, v, stamp);
+        else stamp(u, v);
+      }
+    }
+    if (tool === 'Polygon') {
+      let n = ui.sides || 5,
+        pt = (i) => [
+          Math.round(
+            a + (x - a) * Math.cos((i * 2 * Math.PI) / n) - (y - b) * Math.sin((i * 2 * Math.PI) / n),
+          ),
+          Math.round(
+            b + (x - a) * Math.sin((i * 2 * Math.PI) / n) + (y - b) * Math.cos((i * 2 * Math.PI) / n),
+          ),
+        ];
+      for (let i = 0; i < n; i++) {
+        let [u, v] = pt(i),
+          [s, t] = pt(i + 1);
+        line(u, v, s, t, stamp);
+      }
+    }
+  }
+  drag.prev = [x, y];
+  redraw();
+}
+function cancel() {
+  if (drag?.base) {
+    preview(drag.base);
+    select(drag.selection);
+  }
+  drag = null;
+  clearTimeout(timer);
+}
+function pinch() {
+  let [a, b] = [...fingers.values()];
+  return {
+    x: (a[0] + b[0]) / 2,
+    y: (a[1] + b[1]) / 2,
+    d: Math.hypot(a[0] - b[0], a[1] - b[1]),
+    r: Math.atan2(b[1] - a[1], b[0] - a[0]),
+  };
+}
+function down(e) {
+  if (e.button === 2 && ui.opts.rightMenu) return set({ radial: [e.clientX, e.clientY] });
+  if (e.pointerType === 'touch' && drag?.pen) return;
+  if (e.pointerType === 'pen' && !drag?.pen) {
+    cancel();
+    gesture = null;
+    fingers.clear();
+  }
+  stage.setPointerCapture(e.pointerId);
+  if (e.pointerType === 'touch') {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size >= 2) {
+      cancel();
+      gesture = { ...pinch(), n: fingers.size, time: Date.now(), z: ui.zoom, angle: ui.angle };
+      return;
+    }
+  }
+  let [a, b] = coords(e.clientX, e.clientY).map(Math.floor),
+    tool =
+      space || e.button === 1 || (ui.opts.pencilOnly && e.pointerType === 'touch')
+        ? 'Hand'
+        : e.altKey
+          ? 'Eyedropper'
+          : ui.tool;
+  if (tool === 'Zoom') return zoom(ui.zoom * (e.button === 2 ? 0.5 : 2), e.clientX, e.clientY);
+  if (e.pointerType === 'touch')
+    timer = setTimeout(() => {
+      cancel();
+      pick(a, b);
+    }, 550);
+  if (['Hand', 'Rotate'].includes(tool)) {
+    drag = { tool, x: e.clientX, y: e.clientY };
+    return;
+  }
+  if (!inside(a, b)) return;
+  if (
+    doc.sheet.cols * doc.sheet.rows > 1 &&
+    clickCandidate &&
+    doc === clickCandidate.after &&
+    Date.now() - clickCandidate.time < 370 &&
+    clickCandidate.x === a &&
+    clickCandidate.y === b
+  ) {
+    let s = doc.sheet;
+    for (let i = 0; i < s.rows * s.cols; i++) {
+      let [u, v] = cell(s, i);
+      if (a >= u && b >= v && a < u + s.cw && b < v + s.ch) {
+        undoClick();
+        clickCandidate = null;
+        clearTimeout(timer);
+        return isolate(ui.isolated != null ? null : i);
+      }
+    }
+  }
+  clickCandidate = null;
+  if (tool === 'Eyedropper') return pick(a, b);
+  if (!editable()) return;
+  if (current(doc).locked && !['Marquee', 'Lasso', 'Oval select', 'Wand', 'Select color'].includes(tool))
+    return notify('Layer locked');
+  if (tool === 'Polygon select') {
+    ui.points = [...(ui.points || []), [a, b]];
+    if (e.detail < 2 && ui.points.length < 3) return;
+  }
+  let original = target(),
+    p = original.slice();
+  drag = {
+    base: doc,
+    tool,
+    p,
+    original,
+    pen: e.pointerType === 'pen',
+    start: [a, b],
+    prev: [a, b],
+    selection: sel,
+    c: col(e.button === 2 ? ui.bg : ui.fg),
+    path: tool === 'Polygon select' ? ui.points.slice() : [],
+    palette: doc.palette.map(col),
+  };
+  if (tool !== 'Polygon select') ui.points = [];
+  preview(editPixels(doc, p));
+  apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
+}
+function move(e) {
+  let [x, y] = coords(e.clientX, e.clientY).map(Math.floor);
+  let pos = document.getElementById('coords');
+  if (pos) pos.textContent = inside(x, y) ? 'X ' + x + '   Y ' + y : '—';
+  let cursor = document.getElementById('cursor');
+  if (cursor) {
+    let [l, t] = region(),
+      s = ui.size;
+    cursor.style.cssText =
+      inside(x, y) && ['Pencil', 'Brush', 'Eraser'].includes(ui.tool)
+        ? 'left:' +
+          (x - l - (s >> 1)) * ui.zoom +
+          'px;top:' +
+          (y - t - (s >> 1)) * ui.zoom +
+          'px;width:' +
+          s * ui.zoom +
+          'px;height:' +
+          s * ui.zoom +
+          'px'
+        : 'display:none';
+  }
+  if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
+    let p = fingers.get(e.pointerId);
+    if (Math.hypot(e.clientX - p[0], e.clientY - p[1]) > 1) clearTimeout(timer);
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  }
+  if (gesture && fingers.size >= 2) {
+    let p = pinch();
+    if (Math.abs(p.d - gesture.d) > 5 || Math.hypot(p.x - gesture.x, p.y - gesture.y) > 5)
+      gesture.moved = true;
+    if (gesture.moved) {
+      ui.ox += p.x - gesture.x;
+      ui.oy += p.y - gesture.y;
+      gesture.x = p.x;
+      gesture.y = p.y;
+      if (!ui.opts.noRotate) ui.angle = gesture.angle + ((p.r - gesture.r) * 180) / Math.PI;
+      zoom((gesture.z * p.d) / (gesture.d || 1), p.x, p.y);
+    }
+    return;
+  }
+  if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
+  if (drag.tool === 'Hand' || drag.tool === 'Rotate') {
+    let dx = e.clientX - drag.x;
+    if (drag.tool === 'Hand') {
+      ui.ox += dx;
+      ui.oy += e.clientY - drag.y;
+    } else ui.angle += dx / 2;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    render();
+    return;
+  }
+  if (ui.smooth && ['Pencil', 'Brush'].includes(drag.tool)) {
+    x = Math.round((x + drag.prev[0] * ui.smooth) / (1 + ui.smooth));
+    y = Math.round((y + drag.prev[1] * ui.smooth) / (1 + ui.smooth));
+  }
+  apply(clamp(x, -doc.w, doc.w * 2), clamp(y, -doc.h, doc.h * 2), drag.pen ? e.pressure : 1);
+}
+function up(e) {
+  if (drag?.pen && e.pointerType !== 'pen') return;
+  clearTimeout(timer);
+  fingers.delete(e.pointerId);
+  if (gesture) {
+    if (!fingers.size) {
+      if (!gesture.moved && Date.now() - gesture.time < 450) execute(ui.opts.gestures[gesture.n]);
+      gesture = null;
+      if (Math.abs(ui.angle % 360) < 4) ui.angle = 0;
+      render();
+    }
+    return;
+  }
+  if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
+  let { tool, base, start, prev } = drag;
+  last = null;
+  drag = null;
+  if (!base) return;
+  if (['Marquee', 'Oval select', 'Lasso', 'Polygon select', 'Crop', 'Wand', 'Select color'].includes(tool)) {
+    preview(base);
+    if (tool === 'Crop' && sel) execute('Crop to selection');
+    return;
+  }
+  commit(tool, doc, base);
+  if (start[0] === prev[0] && start[1] === prev[1])
+    clickCandidate = { x: start[0], y: start[1], time: Date.now(), after: doc };
+}
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') space = true;
+  if (e.key === 'Escape') {
+    cancel();
+    ui.points = [];
+  }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') space = false;
+});
+window.addEventListener('blur', () => {
+  space = false;
+  cancel();
+  gesture = null;
+  fingers.clear();
+});
+export function Stage() {
+  useLayoutEffect(() => {
+    if (!ui.zoom) fit();
+    draw();
+  });
+  useLayoutEffect(() => {
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      let s = ui.zoom;
+      zoom(
+        s >= 1 && s < 24
+          ? e.deltaY > 0
+            ? s > 1
+              ? Math.ceil(s) - 1
+              : 0.8
+            : Math.floor(s) + 1
+          : s * (e.deltaY > 0 ? 0.8 : 1.25),
+        e.clientX,
+        e.clientY,
+      );
+    };
+    let el = stage;
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, []);
+  const [l, t, w, h] = region(),
+    z = ui.zoom,
+    s = doc.sheet,
+    N = s.rows * s.cols,
+    style = { width: doc.w * z, height: doc.h * z, left: -l * z, top: -t * z };
+  return (
+    <div
+      ref={(e) => {
+        stage = e;
+      }}
+      className="stage"
+      style={{ backgroundColor: ui.opts.surface, cursor: ui.tool === 'Hand' ? 'grab' : 'crosshair' }}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={(e) => {
+        cancel();
+        gesture = null;
+        fingers.clear();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <svg style={{ position: 'absolute', width: 0, height: 0 }}>
+        {[
+          ['Protanopia', '.567 .433 0 0 0 .558 .442 0 0 0 0 .242 .758 0 0'],
+          ['Deuteranopia', '.625 .375 0 0 0 .7 .3 0 0 0 0 .3 .7 0 0'],
+          ['Tritanopia', '.95 .05 0 0 0 0 .433 .567 0 0 0 .475 .525 0 0'],
+        ].map(([n, m]) => (
+          <filter key={n} id={n}>
+            <feColorMatrix values={m + ' 0 0 0 1 0'} />
+          </filter>
+        ))}
+      </svg>
+      <div
+        className="paper checker"
+        style={{
+          filter:
+            ui.filter === 'Grayscale'
+              ? 'grayscale(1)'
+              : ui.filter && ui.filter !== 'Normal'
+                ? 'url(#' + ui.filter + ')'
+                : '',
+          width: w * z,
+          height: h * z,
+          transform:
+            'translate(-50%,-50%) translate(' + ui.ox + 'px,' + ui.oy + 'px) rotate(' + ui.angle + 'deg)',
+          backgroundColor: ui.opts.paper || '',
+          backgroundImage: ui.opts.paper ? 'none' : undefined,
+          backgroundSize: ui.opts.checker * 2 + 'px ' + ui.opts.checker * 2 + 'px',
+          outline: ui.opts.border ? '1px solid var(--accent)' : 'none',
+        }}
+      >
+        <canvas
+          ref={(e) => {
+            art = e;
+          }}
+          width={doc.w}
+          height={doc.h}
+          style={{ ...style, visibility: ui.previewImage ? 'hidden' : 'visible' }}
+        />
+        {ui.previewImage && <img src={ui.previewImage} style={{ ...style, position: 'absolute' }} />}
+        <canvas
+          ref={(e) => {
+            overlay = e;
+          }}
+          width={doc.w}
+          height={doc.h}
+          style={style}
+        />
+        {(ui.grid || (z >= 14 && !ui.opts.noGrid)) && (
+          <div
+            className="grid"
+            style={{
+              backgroundSize:
+                (ui.grid ? ui.opts.grid : 1) * z + 'px ' + (ui.grid ? ui.opts.grid : 1) * z + 'px',
+            }}
+          />
+        )}
+        {ui.cellGrid &&
+          N > 1 &&
+          ui.isolated == null &&
+          Array.from({ length: N }, (_, i) => {
+            let [x, y, w, h] = cell(s, i);
+            return (
+              <i
+                key={i}
+                style={{
+                  position: 'absolute',
+                  left: x * z,
+                  top: y * z,
+                  width: w * z,
+                  height: h * z,
+                  border: '1px dashed #cfbfff99',
+                }}
+              />
+            );
+          })}
+        {doc.guides.map(([x, y], i) => (
+          <i
+            key={i}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!e.buttons) return;
+              e.stopPropagation();
+              let [u, v] = coords(e.clientX, e.clientY).map(Math.round);
+              if (x < 0) e.currentTarget.style.top = (v - t) * z + 'px';
+              else e.currentTarget.style.left = (u - l) * z + 'px';
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              let [u, v] = coords(e.clientX, e.clientY).map(Math.round);
+              commit('Drag guide', {
+                ...doc,
+                guides: doc.guides.map((g, j) =>
+                  i !== j ? g : x < 0 ? [-1, clamp(v, 0, doc.h)] : [clamp(u, 0, doc.w), -1],
+                ),
+              });
+            }}
+            style={{
+              position: 'absolute',
+              left: x < 0 ? 0 : (x - l) * z,
+              top: y < 0 ? 0 : (y - t) * z,
+              width: x < 0 ? '100%' : 1,
+              height: y < 0 ? '100%' : 1,
+              background: 'cyan',
+              cursor: x < 0 ? 'ns-resize' : 'ew-resize',
+              pointerEvents: 'auto',
+              touchAction: 'none',
+              zIndex: 8,
+            }}
+          />
+        ))}
+        {ui.cellGrid &&
+          (s.slice || s.pivot) &&
+          Array.from({ length: ui.isolated != null ? 1 : Math.min(2048, N) }, (_, i) => {
+            let [x, y] = cell(s, ui.isolated ?? i);
+            return (
+              <React.Fragment key={i}>
+                {!!s.slice && (
+                  <i
+                    style={{
+                      position: 'absolute',
+                      left: (x - l + s.slice) * z,
+                      top: (y - t + s.slice) * z,
+                      width: (s.cw - 2 * s.slice) * z,
+                      height: (s.ch - 2 * s.slice) * z,
+                      border: '1px dashed #ffee7b',
+                    }}
+                  />
+                )}
+                {s.pivot && (
+                  <i
+                    style={{
+                      position: 'absolute',
+                      left: (x - l + s.pivot[0]) * z - 4,
+                      top: (y - t + s.pivot[1]) * z - 4,
+                      width: 9,
+                      height: 9,
+                      border: '2px solid #fff',
+                      borderRadius: 10,
+                      background: '#f55',
+                    }}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        <div id="cursor" style={{ display: 'none' }} />
+      </div>
+      {ui.rulers &&
+        [w, h].map((n, i) => {
+          let step = 2 ** Math.ceil(Math.log2(48 / z));
+          return (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: i ? 20 : '100%',
+                height: i ? '100%' : 18,
+                background: 'var(--bar)',
+                pointerEvents: 'none',
+                overflow: 'hidden',
+                font: '10px Consolas',
+              }}
+            >
+              {Array.from({ length: Math.ceil(n / step) }, (_, j) => {
+                let a = 'calc(50% + ' + ((i ? ui.oy : ui.ox) + (j * step - n / 2) * z) + 'px)';
+                return (
+                  <b key={j} style={{ position: 'absolute', top: i ? a : 0, left: i ? 0 : a }}>
+                    {j * step}
+                  </b>
+                );
+              })}
+            </div>
+          );
+        })}
+    </div>
+  );
+}

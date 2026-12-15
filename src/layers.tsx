@@ -1,0 +1,322 @@
+import React, { useLayoutEffect, useRef } from 'react';
+import { composite, current, layer, pixels, uid, visible } from './engine';
+import {
+  active,
+  api,
+  commit,
+  doc,
+  insert,
+  modal,
+  patchLayer,
+  render,
+  save,
+  sel,
+  set,
+  snapshots,
+  ui,
+  undo,
+  undoStack,
+} from './session';
+import { B, Check, Choice, I } from './widgets';
+export function duplicate() {
+  let l = current(doc);
+  insert({
+    ...l,
+    id: uid(),
+    name: l.name + ' copy',
+    p: sel ? l.p.map((c, i) => (sel[i] ? c : 0)) : l.p.slice(),
+    locked: false,
+  });
+}
+export function remove() {
+  const layers = doc.layers.filter((l) => (l.id !== doc.active && !ui.multi?.includes(l.id)) || l.locked);
+  if (!layers.length) layers.push(layer('Layer 1', doc.w * doc.h));
+  ui.mask = false;
+  commit('Remove layers', { ...doc, layers, active: layers.at(-1).id });
+}
+export function merge(all = false) {
+  let layers = doc.layers.slice(),
+    i = layers.indexOf(current(doc)),
+    a = all ? 0 : i - 1,
+    n = all ? layers.length : 2;
+  if (a < 0 || layers.slice(a, a + n).some((l) => l.locked)) return;
+  let l = layer(all ? 'Flattened' : layers[a].name, 0);
+  l.p = pixels(composite({ ...doc, layers: layers.slice(a, a + n) }));
+  layers.splice(a, n, l);
+  ui.mask = false;
+  commit('Merge layers', { ...doc, layers, active: l.id });
+}
+function group() {
+  let name = prompt('Group path · use / to nest', current(doc).group || 'Group');
+  if (name != null)
+    commit('Group layers', {
+      ...doc,
+      layers: doc.layers.map((l) =>
+        [doc.active, ...(ui.multi || [])].includes(l.id) ? { ...l, group: name } : l,
+      ),
+    });
+}
+function Thumb({ p }) {
+  let ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const c = ref.current;
+    c.width = doc.w;
+    c.height = doc.h;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.buffer), doc.w, doc.h), 0, 0);
+  }, [p]);
+  return <canvas className="checker" ref={ref} />;
+}
+function reorder(id, j) {
+  let a = doc.layers.slice(),
+    i = a.findIndex((l) => l.id === id);
+  if (i < 0) return;
+  a.splice(j, 0, ...a.splice(i, 1));
+  commit('Reorder layers', { ...doc, layers: a });
+}
+export function Layers() {
+  let l = current(doc),
+    layers = doc.layers.slice().reverse(),
+    groups = new Set();
+  return (
+    <div className="layers">
+      <div className="head tabs">
+        {['Layers', 'History'].map((t) => (
+          <B key={t} active={ui.panel === t} on={() => set({ panel: t })}>
+            {t}
+          </B>
+        ))}
+        <span />
+        <B n="More" tip="Layer properties" on={() => modal('Layer properties')} />
+      </div>
+      {ui.panel === 'Layers' ? (
+        <>
+          <div className="row blend">
+            <Choice
+              items={[
+                'source-over',
+                'multiply',
+                'screen',
+                'overlay',
+                'darken',
+                'lighten',
+                'color-dodge',
+                'color-burn',
+                'hard-light',
+                'soft-light',
+                'difference',
+                'exclusion',
+                'hue',
+                'color',
+                'saturation',
+                'luminosity',
+              ]}
+              value={l.blend}
+              on={(blend) => patchLayer({ blend })}
+            />
+            <label>
+              Opacity
+              <input
+                aria-label="Layer opacity"
+                type="number"
+                min="0"
+                max="100"
+                value={l.opacity}
+                onChange={(e) => patchLayer({ opacity: Math.min(100, Math.max(0, +e.target.value)) })}
+              />
+              %
+            </label>
+          </div>
+          <div className="layerlist">
+            {layers.map((item, i) => {
+              let path = item.group?.split('/').map((_, j, a) => a.slice(0, j + 1).join('/')) || [];
+              return (
+                <React.Fragment key={item.id}>
+                  {path.map((g, j) => {
+                    if (groups.has(g)) return;
+                    groups.add(g);
+                    return (
+                      <div key={g} className="row group" style={{ paddingLeft: 6 + j * 10 }}>
+                        <B
+                          n="Eye"
+                          active={!doc.hidden.includes(g)}
+                          on={() =>
+                            commit('Group visibility', {
+                              ...doc,
+                              hidden: doc.hidden.includes(g)
+                                ? doc.hidden.filter((h) => h !== g)
+                                : [...doc.hidden, g],
+                            })
+                          }
+                        />
+                        <I n="Folder" />
+                        {g}
+                      </div>
+                    );
+                  })}
+                  <div
+                    className={'layer ' + (item === l || ui.multi?.includes(item.id) ? 'selected' : '')}
+                    style={{
+                      borderLeftColor: item.label || 'transparent',
+                      paddingLeft: Math.min(25, path.length * 8),
+                    }}
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('layer', item.id)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => reorder(e.dataTransfer.getData('layer'), layers.length - i - 1)}
+                    onClick={(e) => {
+                      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                        let m = ui.multi || [];
+                        set({
+                          multi: m.includes(item.id) ? m.filter((id) => id !== item.id) : [...m, item.id],
+                        });
+                      } else active(item.id);
+                    }}
+                    onDoubleClick={() => modal('Layer properties')}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      active(item.id);
+                      modal('Layer properties');
+                    }}
+                  >
+                    <B
+                      n="Eye"
+                      tip={'Toggle ' + item.name}
+                      cls={visible(doc, item) ? '' : 'off'}
+                      on={(e) => {
+                        e.stopPropagation();
+                        patchLayer({ visible: !item.visible }, 'Visibility', item.id);
+                      }}
+                    />
+                    <Thumb p={item.p} />
+                    {item.mask && (
+                      <button
+                        className={'mask ' + (ui.mask && l === item ? 'active' : '')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          active(item.id);
+                          set({ mask: true });
+                        }}
+                      >
+                        <Thumb p={item.mask} />
+                      </button>
+                    )}
+                    <span>
+                      {item.clip ? '↳ ' : ''}
+                      {item.name}
+                    </span>
+                    {item.locked ? <I n="Lock" size={12} /> : item.fx ? 'fx' : null}
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
+          <div className="row layerfoot">
+            <B n="Lock" active={l.locked} tip="Lock layer" on={() => patchLayer({ locked: !l.locked })} />
+            <B n="Folder" tip="Group layers" on={group} />
+            <B n="Copy" tip="Duplicate layer" on={duplicate} />
+            <B n="Plus" tip="New layer" on={() => insert()} />
+            <B n="Trash" tip="Delete layer" disabled={l.locked} on={remove} />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="layerlist">
+            {undoStack
+              .map((x, i) => (
+                <B
+                  key={i}
+                  on={() => {
+                    let n = undoStack.length - i - 1;
+                    while (n-- > 0) undo();
+                  }}
+                >
+                  {x.label}
+                </B>
+              ))
+              .reverse()}
+            {snapshots.map((x, i) => (
+              <B n="History" key={i} on={() => commit('Snapshot', x.d, doc, x.s)}>
+                {x.label}
+              </B>
+            ))}
+          </div>
+          <div className="row">
+            <B
+              on={() => {
+                let label = prompt('Snapshot name');
+                if (label) {
+                  snapshots.push({ d: doc, s: sel, label });
+                  save(true);
+                  render();
+                }
+              }}
+            >
+              Snapshot
+            </B>
+            <B
+              on={async () => {
+                ui.backups = await api('backups?id=' + doc.id);
+                modal('Backups');
+              }}
+            >
+              Backups
+            </B>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+export function LayerProps() {
+  let l = current(doc),
+    i = doc.layers.indexOf(l);
+  return (
+    <>
+      <input key={l.id} defaultValue={l.name} onBlur={(e) => patchLayer({ name: e.target.value })} />
+      <div className="row">
+        <B on={group} n="Folder">
+          Group
+        </B>
+        <B disabled={i === doc.layers.length - 1} on={() => reorder(l.id, i + 1)}>
+          Raise
+        </B>
+        <B disabled={!i} on={() => reorder(l.id, i - 1)}>
+          Lower
+        </B>
+        <input
+          type="color"
+          value={l.label || '#B5A0F5'}
+          onChange={(e) => patchLayer({ label: e.target.value })}
+        />
+      </div>
+      <Check label="Alpha lock" value={l.alpha} on={(alpha) => patchLayer({ alpha })} />
+      <Check label="Clip to base layer" value={l.clip} on={(clip) => patchLayer({ clip })} />
+      <B
+        on={() => {
+          ui.mask = !l.mask;
+          patchLayer({
+            mask: l.mask ? undefined : Uint32Array.from(l.p, (_, i) => (!sel || sel[i] ? 0xffffffff : 0)),
+          });
+        }}
+      >
+        {l.mask ? 'Remove mask' : 'Create mask from selection'}
+      </B>
+      <div className="row">
+        <Choice
+          value={l.fx || 'No effect'}
+          items={['No effect', 'Outline', 'Shadow']}
+          on={(fx) => patchLayer({ fx: fx === 'No effect' ? '' : fx })}
+        />
+        <input
+          type="color"
+          value={l.fxColor || '#19191d'}
+          onChange={(e) => patchLayer({ fxColor: e.target.value })}
+        />
+      </div>
+      <div className="row">
+        <B on={() => merge()}>Merge down</B>
+        <B on={() => merge(true)}>Flatten</B>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,48 @@
+name: Bug report
+description: Describe an editing, file, or connection problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove personal paths, pairing codes, keys, and private art. For sensitive issues, follow the [security policy](https://github.com/mustafaIhssan/project-pixa/security/policy).
+  - type: input
+    id: version
+    attributes:
+      label: Pixa version or commit
+      placeholder: "1.0.0 or a commit hash"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Device, operating system, browser, and input
+      placeholder: "Windows 11, Chrome, mouse, Studio mode"
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: How were you running Pixa?
+      options:
+        - On the Windows host
+        - On a paired device
+        - Offline
+        - Other or unsure
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the tool, project dimensions, and file format if relevant.
+      placeholder: |
+        1. Create an 8 × 8 project with five columns.
+        2. Double-click the first cell.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: You can attach a small example or a redacted screenshot you are allowed to share.
+    validations:
+      required: true

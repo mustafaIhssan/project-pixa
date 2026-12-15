@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest an improvement to the way you create art or game assets.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to make?
+      description: Describe the task and what gets in your way today.
+    validations:
+      required: true
+  - type: dropdown
+    id: workspace
+    attributes:
+      label: Where would this help?
+      options:
+        - Studio
+        - Canvas
+        - Both workspaces
+        - Gallery, storage, or device setup
+        - Other
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How would you like it to work?
+      description: A short example using a tool, shortcut, or gesture is helpful.
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: What do you do instead today?
+      description: Include any tradeoffs or examples you would like us to consider.

@@ -1,0 +1,237 @@
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixa-check-'));
+process.env.PIXA_HOME = dir;
+process.env.PORT = '4277';
+await import('../server.mjs');
+const require = createRequire(import.meta.url);
+const pw = process.env.PIXA_PLAYWRIGHT ? require(process.env.PIXA_PLAYWRIGHT) : require('playwright');
+let child,
+  b,
+  p,
+  code = 1;
+try {
+  if (process.env.PIXA_CHROME) {
+    child = spawn(
+      process.env.PIXA_CHROME,
+      [
+        '--remote-debugging-port=9228',
+        '--remote-debugging-address=127.0.0.1',
+        '--disable-gpu',
+        '--js-flags=--jitless',
+        '--single-process',
+        '--disable-extensions',
+        '--disable-background-networking',
+        '--disable-component-update',
+        '--disable-breakpad',
+        '--disable-crash-reporter',
+        '--disable-dev-shm-usage',
+        '--disable-features=AudioServiceOutOfProcess,WindowsSystemProxyResolver,OutOfProcessDataDecoder,MediaFoundationService,NetworkServiceSandbox,FontDataService,UseDMSAAForTiles',
+        '--in-process-gpu',
+        '--user-data-dir=' + dir + '/view',
+        'about:blank',
+      ],
+      { stdio: 'inherit', windowsHide: true },
+    );
+    await delay(1000);
+    b = await pw.chromium.connectOverCDP('http://127.0.0.1:9228');
+    p = b.contexts()[0].pages()[0];
+  } else {
+    b = await pw.chromium.launch();
+    p = await b.newPage();
+  }
+  fs.mkdirSync('.tools', { recursive: true });
+  p.setDefaultTimeout(4500);
+  await p.setViewportSize({ width: 1350, height: 820 });
+  const errors = [];
+  p.on('pageerror', (e) => {
+    console.error(e);
+    errors.push(e.message);
+  });
+  p.on('console', (m) => {
+    if (m.type() === 'error') console.log(m.text());
+  });
+  const click = async (t) => p.getByText(t, { exact: true }).first().click(),
+    btn = async (n) => p.getByRole('button', { name: n, exact: true }).first().click(),
+    esc = () => p.keyboard.press('Escape');
+  const wait = (t) => p.getByText(t, { exact: true }).first().waitFor();
+  const paint = () =>
+    p
+      .locator('.paper canvas')
+      .first()
+      .evaluate((c) => c.toDataURL());
+  const shot = (n) => p.screenshot({ path: '.tools/' + n + '.png' });
+  await p.goto('http://127.0.0.1:4277');
+  await wait('Saved');
+  await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await shot('shot');
+  const start = await paint();
+  await p.mouse.move(680, 420);
+  await p.mouse.down();
+  await p.mouse.move(699, 430, { steps: 4 });
+  await p.mouse.up();
+  assert.notEqual(await paint(), start);
+  await btn('Undo');
+  assert.equal(await paint(), start);
+  await btn('Redo');
+  assert.notEqual(await paint(), start);
+  await click('Canvas');
+  await p.setViewportSize({ width: 1024, height: 768 });
+  await shot('ipad');
+  const client = await p.context().newCDPSession(p);
+  await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  let tip = await paint();
+  const touch = async (type, points) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  await touch('touchStart', [
+    { x: 450, y: 420, id: 1 },
+    { x: 465, y: 455, id: 2 },
+  ]);
+  await touch('touchEnd', []);
+  await delay(150);
+  assert.ok((await paint()) === start, 'two-finger undo');
+  await btn('Redo');
+  assert.ok((await paint()) === tip);
+  await client.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: 432,
+    y: 300,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+    pointerType: 'pen',
+    force: 0.6,
+  });
+  await client.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: 432,
+    y: 300,
+    button: 'left',
+    clickCount: 1,
+    pointerType: 'pen',
+  });
+  await delay(100);
+  assert.ok((await paint()) !== tip, 'pen draws');
+  await btn('Undo');
+  await client.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await btn('Layers');
+  await p.locator('.floatingPanel').waitFor();
+  await btn('Layers');
+  await click('Studio');
+  await p.setViewportSize({ width: 1350, height: 820 });
+  await btn('New layer');
+  await wait('Layer 6');
+  await btn('Undo');
+  let before = await paint();
+  await p.locator('.swatches button').first().dblclick();
+  await p.locator('.dialog input[type=color]').evaluate((e) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, '#e0ac00');
+    e.dispatchEvent(new Event('input', { bubbles: true }));
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await delay(100);
+  assert.notEqual(await paint(), before);
+  await esc();
+  await delay(100);
+  assert.equal(await paint(), before);
+  await click('Swap');
+  await click('Save variation');
+  await btn('Save (Ctrl+S)');
+  await wait('Saved');
+  for (let type of ['PIXA', 'PNG', 'PSD', 'ASEPRITE']) {
+    await click('Export');
+    await p.locator('.dialog select').first().selectOption(type);
+    let down = p.waitForEvent('download');
+    await click('Download');
+    let download = await down;
+    let name = download.suggestedFilename();
+    await download.saveAs('.tools/' + name);
+    assert(fs.statSync('.tools/' + name).size > 80);
+    console.log('Downloaded', name);
+  }
+  await btn('New project');
+  await p.locator('select[title=Preset]').selectOption('8 × 8');
+  await p.getByLabel('Columns').fill('10');
+  await shot('new');
+  await click('Create project');
+  await wait('80 × 8 px');
+  const blankSheet = await paint();
+  await p
+    .locator('.paper')
+    .evaluate((el) => el.getBoundingClientRect())
+    .then(async (r) => p.mouse.dblclick(r.left + 25, r.top + 20));
+  await p.getByText(/Back to sheet/).click();
+  assert.ok((await paint()) === blankSheet, 'isolating does not paint');
+  await p.locator('.stage').click();
+  await btn('Save (Ctrl+S)');
+  await wait('Saved');
+  let drawn = await paint();
+  assert.ok(drawn !== blankSheet);
+  await click('File');
+  await click('Linked PNG');
+  await click('Link and export');
+  await delay(500);
+  assert(fs.existsSync(dir + '/Exports/Untitled.png'));
+  await p.reload();
+  await wait('80 × 8 px');
+  assert.equal(await paint(), drawn);
+  await btn('Gallery');
+  await shot('gallery');
+  await p.locator('.gallery button').filter({ hasText: 'Moonfall' }).click();
+  await wait('96 × 96 px');
+  for (let [m, t] of [
+    ['Image', 'Palette Studio'],
+    ['Image', 'Sprite sheet'],
+    ['Layer', 'Layer properties'],
+    ['Window', 'Preferences'],
+    ['Window', 'Devices'],
+    ['Window', 'Brush settings'],
+    ['Help', 'Quick guide'],
+    ['File', 'New project'],
+    ['Select', 'Oval select'],
+  ]) {
+    await p.locator('nav').getByText(m, { exact: true }).click();
+    await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    await delay(70);
+    await esc();
+  }
+  for (let name of ['Moonfall.psd', 'Moonfall.pixa', 'Moonfall.aseprite']) {
+    await p.locator('nav').getByText('File', { exact: true }).click();
+    let choose = p.waitForEvent('filechooser');
+    await p.locator('.dropdown button').filter({ hasText: 'Open' }).first().click();
+    await (await choose).setFiles('.tools/' + name);
+    await delay(360);
+    assert.equal(await p.locator('.layer').count(), 5);
+    assert.ok((await paint()) === before, 'Roundtrip ' + name);
+  }
+  await p.waitForTimeout(550);
+  await p.context().setOffline(true);
+  await p.reload();
+  await wait('96 × 96 px');
+  await p
+    .getByText(/^Offline/)
+    .first()
+    .waitFor();
+  await p.context().setOffline(false);
+  await p.waitForTimeout(3550);
+  assert.deepEqual(errors, []);
+  console.log('Browser checks passed');
+  code = 0;
+} catch (e) {
+  console.error(
+    e.stack
+      ?.split('\n')
+      .map((l) => l.slice(0, 160))
+      .join('\n'),
+  );
+  if (p) await p.screenshot({ path: '.tools/error.png' }).catch(() => {});
+} finally {
+  await b?.close();
+  child?.kill();
+  process.exit(code);
+}

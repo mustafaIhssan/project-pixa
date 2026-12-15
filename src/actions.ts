@@ -1,0 +1,502 @@
+import { blank, box, canvas, current, pixels, single, uid, unpack } from './engine';
+import { duplicate, merge, remove } from './layers';
+import {
+  bitmap,
+  commit,
+  doc,
+  editPixels,
+  fork,
+  gallery,
+  imported,
+  insert,
+  modal,
+  notify,
+  openDoc,
+  opt,
+  publish,
+  render,
+  save,
+  sel,
+  select,
+  set,
+  target,
+  ui,
+  undo,
+} from './session';
+import { commands, fit, isolate, region, zoom } from './stage';
+import { starter } from './starter';
+export const groups = [
+  ['Move', 'Marquee', 'Lasso', 'Wand', 'Crop'],
+  ['Pencil', 'Brush', 'Eraser', 'Fill', 'Gradient', 'Eyedropper'],
+  ['Line', 'Rectangle', 'Ellipse', 'Polygon'],
+  ['Hand', 'Zoom', 'Rotate'],
+];
+export const tools = groups.flat().concat(['Oval select', 'Polygon select', 'Select color']);
+const binds = {
+  Pencil: 'B',
+  Brush: 'Shift+B',
+  Eraser: 'E',
+  Move: 'V',
+  Marquee: 'M',
+  Lasso: 'L',
+  Wand: 'W',
+  Fill: 'G',
+  Gradient: 'Shift+G',
+  Eyedropper: 'I',
+  Crop: 'C',
+  Zoom: 'Z',
+  Hand: 'H',
+  Rotate: 'R',
+  Line: 'U',
+  'Swap colors': 'X',
+  'Default colors': 'D',
+  Undo: 'Ctrl+Z',
+  Redo: 'Ctrl+Shift+Z',
+  'New project': 'Ctrl+N',
+  Open: 'Ctrl+O',
+  Save: 'Ctrl+S',
+  Export: 'Ctrl+Shift+E',
+  'Duplicate layer': 'Ctrl+J',
+  Deselect: 'Ctrl+D',
+  'Select all': 'Ctrl+A',
+  Transform: 'Ctrl+T',
+  Clear: 'Delete',
+  'Hide panels': 'Tab',
+  'Decrease size': '[',
+  'Increase size': ']',
+  Fit: 'Ctrl+0',
+  Copy: 'Ctrl+C',
+  Cut: 'Ctrl+X',
+  Paste: 'Ctrl+V',
+  'Radial menu': 'Q',
+  Grid: "Ctrl+'",
+};
+export const shortcuts = () => ({ ...binds, ...ui.opts.bindings });
+export const menus = {
+  File: [
+    'Gallery',
+    'New project',
+    'Open',
+    'Import as layer',
+    'Moonfall study',
+    'Save',
+    'Save a copy',
+    'Export',
+    'Linked PNG',
+    'Preferences',
+    'Devices',
+  ],
+  Edit: [
+    'Undo',
+    'Redo',
+    'Cut',
+    'Copy',
+    'Paste',
+    'Clear',
+    'Transform',
+    'Flip horizontal',
+    'Flip vertical',
+    'Rotate 90°',
+    'Shortcuts',
+  ],
+  Image: [
+    'Resize',
+    'Crop to selection',
+    'Sprite sheet',
+    'Color mode',
+    'Palette Studio',
+    'Palette swap',
+    'Replace colors',
+    'Color values',
+  ],
+  Layer: ['New layer', 'Duplicate layer', 'Layer properties', 'Merge down', 'Flatten', 'Delete layer'],
+  Select: [
+    'Select all',
+    'Deselect',
+    'Invert selection',
+    'Marquee',
+    'Oval select',
+    'Lasso',
+    'Polygon select',
+    'Wand',
+    'Select color',
+  ],
+  View: [
+    'Fit',
+    'Actual size',
+    'Zoom in',
+    'Zoom out',
+    'Reset rotation',
+    'Grid',
+    'Sprite boundaries',
+    'Rulers',
+    'Guides',
+    'Preview',
+    'Hide panels',
+  ],
+  Window: [
+    'Studio',
+    'Canvas',
+    'Layers',
+    'History',
+    'Used Colors',
+    'Palette',
+    'Brush settings',
+    'References',
+    'Radial menu',
+    'Preferences',
+    'Devices',
+  ],
+  Help: ['Quick guide', 'Shortcuts', 'About Pixa'],
+};
+export function close() {
+  ui.cancelPreview?.();
+  set({ modal: '', menu: '', radial: null, hover: null });
+}
+export function transform(sx = 1, sy = 1, angle = 0, dx = 0, dy = 0) {
+  if (current(doc).locked) return;
+  let [x, y, w, h] = sel ? box(sel, doc.w, doc.h) : region(),
+    out = canvas(doc.w, doc.h),
+    ctx = out.getContext('2d'),
+    p = target(),
+    a = p.map((c, i) => (!sel || sel[i] ? c : 0));
+  let [l, t, r, b] = region();
+  ctx.imageSmoothingEnabled = false;
+  ctx.beginPath();
+  ctx.rect(l, t, r, b);
+  ctx.clip();
+  ctx.drawImage(
+    canvas(
+      doc.w,
+      doc.h,
+      p.map((c, i) => (a[i] ? 0 : c)),
+    ),
+    0,
+    0,
+  );
+  ctx.translate(x + w / 2 + dx, y + h / 2 + dy);
+  ctx.rotate((angle * Math.PI) / 180);
+  ctx.scale(sx, sy);
+  ctx.drawImage(canvas(doc.w, doc.h, a), x, y, w, h, -w / 2, -h / 2, w, h);
+  let v = pixels(out);
+  if (ui.isolated != null)
+    v.forEach((_, i) => {
+      if (i % doc.w < l || i % doc.w >= l + r || ((i / doc.w) | 0) < t || ((i / doc.w) | 0) >= t + b)
+        v[i] = p[i];
+    });
+  commit('Transform', editPixels(doc, v), doc, null);
+}
+export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
+  blank('', single(w, h));
+  function res(p) {
+    let c = canvas(w, h),
+      g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(canvas(doc.w, doc.h, p), src[0], src[1], src[2], src[3], 0, 0, w, h);
+    return pixels(c);
+  }
+  commit(
+    'Resize',
+    {
+      ...doc,
+      w,
+      h,
+      sheet: single(w, h),
+      layers: doc.layers.map((l) => ({ ...l, p: res(l.p), mask: l.mask && res(l.mask) })),
+    },
+    doc,
+    null,
+  );
+  ui.isolated = null;
+  ui.zoom = 0;
+  modal();
+}
+export async function read(file: Blob, name: string, as = 'Open') {
+  try {
+    if (/\.pixa$/i.test(name)) {
+      let d = unpack(new Uint8Array(await file.arrayBuffer()));
+      d.id = uid();
+      return openDoc(d);
+    }
+    if (/\.(psd|aseprite|ase)$/i.test(name)) {
+      const { decode } = await import('./formats');
+      return openDoc(decode(new Uint8Array(await file.arrayBuffer()), name));
+    }
+    let c = await bitmap(file);
+    if (as === 'Reference') {
+      ui.refs.push({ url: c.toDataURL(), c, zoom: 1 });
+      set({ modal: '', references: true });
+      return;
+    }
+    if (as === 'Import as layer') {
+      imported(c, name);
+      modal();
+      return;
+    }
+    let d = blank(name.replace(/\.[^.]+$/, ''), single(c.width, c.height));
+    current(d).p = pixels(c);
+    await openDoc(d);
+  } catch (e) {
+    notify(e.message);
+  }
+}
+export function filePicker(as = 'Open') {
+  let input = document.createElement('input');
+  input.type = 'file';
+  input.accept = as === 'Open' ? '.png,.pixa,.webp,.jpg,.jpeg,.psd,.ase,.aseprite' : 'image/*';
+  input.onchange = () => {
+    if (input.files.length) read(input.files[0], input.files[0].name, as);
+  };
+  input.click();
+}
+function copy() {
+  let [x, y, w, h] = sel ? box(sel, doc.w, doc.h) : region(),
+    p = target();
+  ui.clipboard = {
+    w,
+    h,
+    data: Array.from({ length: w * h }, (_, i) => {
+      let j = (y + ((i / w) | 0)) * doc.w + x + (i % w);
+      return !sel || sel[j] ? p[j] : 0;
+    }),
+  };
+}
+export function run(cmd: string) {
+  ui.menu = '';
+  ui.radial = null;
+  if (tools.includes(cmd)) {
+    set({ tool: cmd, points: [], pop: null });
+    return;
+  }
+  if (!doc && !['Gallery', 'Open', 'New project', 'Moonfall study', 'Devices', 'Preferences'].includes(cmd))
+    return;
+  switch (cmd) {
+    case 'None':
+      break;
+    case 'Gallery':
+      gallery();
+      break;
+    case 'Moonfall study':
+      openDoc(starter());
+      break;
+    case 'Open':
+    case 'Import as layer':
+      filePicker(cmd);
+      break;
+    case 'Save':
+      save(true);
+      if (ui.link) publish();
+      break;
+    case 'Save a copy':
+      fork();
+      break;
+    case 'Undo':
+      undo();
+      break;
+    case 'Redo':
+      undo(true);
+      break;
+    case 'Copy':
+      copy();
+      notify('Copied');
+      break;
+    case 'Cut':
+      copy();
+      run('Clear');
+      break;
+    case 'Paste':
+      if (ui.clipboard) {
+        let { data, w, h } = ui.clipboard;
+        imported(canvas(w, h, new Uint32Array(data)), 'Pasted');
+      }
+      break;
+    case 'Clear':
+      if (!current(doc).locked) {
+        let [x, y, w, h] = region();
+        commit(
+          cmd,
+          editPixels(
+            doc,
+            target().map((v, i) =>
+              (!sel || sel[i]) &&
+              i % doc.w >= x &&
+              i % doc.w < x + w &&
+              Math.floor(i / doc.w) >= y &&
+              Math.floor(i / doc.w) < y + h
+                ? 0
+                : v,
+            ),
+          ),
+        );
+      }
+      break;
+    case 'Flip horizontal':
+      transform(-1);
+      break;
+    case 'Flip vertical':
+      transform(1, -1);
+      break;
+    case 'Rotate 90°':
+      transform(1, 1, 90);
+      break;
+    case 'Crop to selection':
+      if (sel) {
+        let b = box(sel, doc.w, doc.h);
+        resize(b[2], b[3], b);
+      } else notify('Select an area first');
+      break;
+    case 'New layer':
+      insert();
+      break;
+    case 'Duplicate layer':
+      duplicate();
+      break;
+    case 'Merge down':
+      merge();
+      break;
+    case 'Flatten':
+      merge(true);
+      break;
+    case 'Delete layer':
+      remove();
+      break;
+    case 'Select all':
+      select(new Uint8Array(doc.w * doc.h).fill(1));
+      break;
+    case 'Deselect':
+      select();
+      break;
+    case 'Invert selection':
+      select((sel || new Uint8Array(doc.w * doc.h)).map((v) => 1 - v));
+      break;
+    case 'Fit':
+      fit();
+      break;
+    case 'Actual size':
+      zoom(1);
+      break;
+    case 'Zoom in':
+      zoom(ui.zoom >= 1 ? ui.zoom + 1 : ui.zoom * 1.25);
+      break;
+    case 'Zoom out':
+      zoom(ui.zoom > 1 ? ui.zoom - 1 : ui.zoom * 0.8);
+      break;
+    case 'Reset rotation':
+      ui.angle = 0;
+      break;
+    case 'Rulers':
+      ui.rulers = !ui.rulers;
+      break;
+    case 'Grid':
+      ui.grid = !ui.grid;
+      break;
+    case 'Sprite boundaries':
+      ui.cellGrid = !ui.cellGrid;
+      break;
+    case 'Hide panels':
+      ui.hide = !ui.hide;
+      break;
+    case 'Preview':
+      ui.mini = !ui.mini;
+      break;
+    case 'Studio':
+    case 'Canvas':
+      ui.mode = cmd;
+      ui.pop = null;
+      ui.hide = false;
+      opt({ mode: cmd });
+      break;
+    case 'Layers':
+    case 'History':
+      ui.panel = cmd;
+      if (ui.mode === 'Studio') {
+        opt({ closed: { ...ui.opts.closed, Layers: false } });
+        break;
+      }
+      ui.pop = ui.pop === 'layers' ? null : 'layers';
+      ui.hide = false;
+      break;
+    case 'Used Colors':
+    case 'Palette':
+      ui.swatches = cmd;
+      if (ui.mode === 'Studio') {
+        opt({ closed: { ...ui.opts.closed, Swatches: false } });
+        break;
+      }
+      ui.pop = ui.pop === 'color' ? null : 'color';
+      ui.hide = false;
+      break;
+    case 'Swap colors':
+      [ui.fg, ui.bg] = [ui.bg, ui.fg];
+      break;
+    case 'Default colors':
+      ui.fg = '#000000';
+      ui.bg = '#FFFFFF';
+      break;
+    case 'Increase size':
+      ui.size = Math.min(ui.size + 1, 256);
+      break;
+    case 'Decrease size':
+      ui.size = Math.max(1, ui.size - 1);
+      break;
+    case 'Radial menu':
+      ui.radial = [innerWidth / 2, innerHeight / 2];
+      break;
+    case 'References':
+      if (!ui.refs.length) filePicker('Reference');
+      else ui.references = !ui.references;
+      break;
+    default:
+      if (cmd) modal(cmd);
+  }
+  render();
+}
+commands(run);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!doc || ui.modal === 'Pair device') return;
+    close();
+    set({ pop: null });
+    return;
+  }
+  if (!doc || ui.modal || /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    return;
+  }
+  let key =
+    (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') +
+    (e.altKey ? 'Alt+' : '') +
+    (e.shiftKey ? 'Shift+' : '') +
+    (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  let cmd = Object.keys(shortcuts()).find((s) => shortcuts()[s].toLowerCase() === key.toLowerCase());
+  if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
+  if (ui.isolated != null && e.key.startsWith('Arrow')) {
+    isolate(
+      Math.max(
+        0,
+        Math.min(
+          doc.sheet.cols * doc.sheet.rows - 1,
+          ui.isolated +
+            ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -doc.sheet.cols, ArrowDown: doc.sheet.cols }[e.key] ||
+              0),
+        ),
+      ),
+    );
+    return;
+  }
+  if (cmd) {
+    e.preventDefault();
+    run(cmd);
+  }
+});
+window.addEventListener('paste', (e) => {
+  let f = e.clipboardData.files[0];
+  if (f && !ui.modal) read(f, f.name, 'Import as layer');
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  let f = e.dataTransfer.files[0];
+  if (f) read(f, f.name);
+});

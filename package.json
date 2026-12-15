@@ -1,0 +1,29 @@
+{
+  "name": "project-pixa",
+  "private": true,
+  "license": "MIT",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server.mjs",
+    "test": "node --test --test-isolation=none tests/*.test.mjs",
+    "check": "tsc --noEmit",
+    "test:browser": "node tests/browser.mjs",
+    "package": "node package.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.3",
+    "qrcode": "1.5.4",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.3",
+    "prettier": "3.9.5",
+    "typescript": "5.9.3",
+    "vite": "7.3.6"
+  }
+}

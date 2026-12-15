@@ -1,0 +1,7 @@
+# Architecture
+
+Vite bundles the React interface with a TypeScript transform. The drawing engine owns RGBA arrays, selection masks, color conversion, compositing, flood fill, sprite geometry and archives. The stage handles screen-to-document transforms and pointer gestures. It paints at native resolution with nearest-neighbor presentation. Simple strokes use a damage rectangle and reuse layer surfaces. The worker packs archives and counts large color sets. UI state lives separately from the committed document. Undo retains previous references and a bounded number of changed layers.
+
+The service worker caches only the editor shell. IndexedDB stores the last recoverable document per ID. The Windows host handles persistence, device pairing, revision checks and file writes through same-origin HTTP on loopback or HTTPS on the LAN. A WebSocket identifies editing sessions, forwards previews and manages control transfers. Conflict handling uses file content hashes. Only the local administrative interface can register directories, issue temporary codes or revoke devices.
+
+The default storage directory is separate from dist. Projects, backups, exports and server settings stay outside the served directory. Authentication does not encrypt browser drafts or local project files. Device revocation blocks future server access and cannot erase existing offline copies.

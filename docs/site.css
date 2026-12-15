@@ -1,0 +1,82 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --ink: #fff7ee;
+  --muted: #c5bfd9;
+  --lilac: #c5a7ff;
+  --peach: #ffbc8e;
+  --line: #42395c;
+  font: 17px/1.55 system-ui, sans-serif;
+  color: var(--ink);
+  background: #121021;
+}
+body { margin: 0 }
+header, section, footer { width: min(92%, 1100px); margin: auto }
+header, nav, .actions, .brand, footer, .previews {
+  display: flex;
+  align-items: center;
+  gap: clamp(15px, 3vw, 32px);
+}
+header { height: 68px; justify-content: space-between }
+a { color: var(--lilac); text-underline-offset: 4px }
+header a, .actions a, .previews a { text-decoration: none; font-weight: 650 }
+a:hover, a:focus-visible { color: var(--peach) }
+:focus-visible { outline: 3px solid var(--peach); outline-offset: 3px }
+.brand { gap: 9px; color: var(--ink); font-size: 1.4rem; letter-spacing: -.04em }
+.brand img { image-rendering: pixelated }
+nav, footer { font-size: .9rem }
+nav a { color: var(--muted) }
+.banner { display: block; width: 100%; max-width: 1440px; height: auto; margin: auto }
+main { background: radial-gradient(ellipse 78% 40% at top, #352471, transparent) }
+.intro { text-align: center; padding-block: clamp(32px, 4vw, 64px) }
+h1, h2 { letter-spacing: -.045em; line-height: 1.12; margin: 0; text-wrap: balance }
+h1 { font-size: clamp(2rem, 3.6vw, 2.9rem) }
+h1 span { color: var(--lilac) }
+h2 { font-size: 2.2rem }
+p, figcaption, footer { color: var(--muted) }
+.intro p { max-width: 690px; margin: 20px auto 28px; font-size: 1.1rem; text-wrap: pretty }
+.actions { justify-content: center; flex-wrap: wrap }
+.button {
+  background: var(--lilac);
+  box-shadow: 0 4px #7655af;
+  color: #201439;
+  padding: 12px 23px;
+  border-radius: 6px;
+}
+.button:hover, .button:focus-visible { background: #ddcaff; color: #201439 }
+.button:active { transform: translateY(3px); box-shadow: 0 1px #7655af }
+small { display: block; margin-top: 20px; color: var(--muted); font-size: .8rem }
+#tour { padding-top: 20px; text-align: center }
+.previews { justify-content: center; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 16px }
+.previews a { padding: 9px 12px; border-bottom: 3px solid transparent }
+.previews a[aria-current] { border-color: var(--peach); color: var(--ink) }
+figure { margin: 0 }
+figure a { display: block }
+figure img {
+  display: block; width: 100%; height: auto; aspect-ratio: 1350/820;
+  object-fit: contain; background: #201d2b; border: 1px solid var(--line); border-radius: 8px;
+}
+figcaption { margin: 16px auto 0; font-size: .94rem }
+#install {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 8%;
+  margin-top: 64px;
+  padding-block: 52px;
+  border-block: 1px solid var(--line);
+}
+ol { margin: 0; padding-left: 1.5em }
+li { padding-left: .3em; margin-bottom: .6em }
+li::marker { color: var(--peach); font-weight: bold }
+footer { flex-wrap: wrap; padding-block: 28px }
+footer span { margin-right: auto }
+@media (max-width: 720px) {
+  :root { font-size: 16px }
+  header { height: 58px }
+  .banner { height: max(180px, 43vw); object-fit: cover }
+  .intro p { font-size: 1rem }
+  .actions { flex-direction: column; gap: 20px }
+  #install { grid-template-columns: 1fr; gap: 6px; margin-top: 36px; padding-block: 32px }
+  .previews a { font-size: .9rem; padding-inline: 6px }
+  footer span { flex-basis: 100% }
+}

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pixa · Pixel art and sprite editor</title>
+  <meta name="description" content="Draw sprites with familiar Photoshop shortcuts, swap palettes, and update game assets on your PC. Free and open source for Windows with an optional iPad workspace.">
+  <meta name="theme-color" content="#121021">
+  <meta property="og:title" content="Pixa · Pixel art and sprite editor">
+  <meta property="og:description" content="Photoshop muscle memory. Pixel art precision. Free and open source for Windows.">
+  <meta property="og:image" content="https://mustafaihssan.github.io/project-pixa/assets/banner.png">
+  <meta property="og:image:alt" content="Pixa at a pixel artist’s desk overlooking a moonlit valley">
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="assets/logo.png" width="32" height="32" alt="">Pixa</a>
+    <nav aria-label="Project">
+      <a href="#tour">Demos</a>
+      <a href="https://github.com/mustafaIhssan/project-pixa/blob/main/docs/GUIDE.md">Guide</a>
+      <a href="https://github.com/mustafaIhssan/project-pixa">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <img class="banner" src="assets/banner.png" alt="Pixa" width="2172" height="724" fetchpriority="high">
+    <section class="intro">
+      <h1>Photoshop muscle memory. <span>Pixel art precision.</span></h1>
+      <p>Pixa is a free, open-source sprite editor that runs on your PC. Draw with familiar shortcuts, swap palettes, and keep PNGs in sync with your game.</p>
+      <div class="actions">
+        <a class="button" href="#install">Get Pixa for Windows</a>
+        <a href="https://github.com/mustafaIhssan/project-pixa#ipad-setup">Set up an iPad →</a>
+      </div>
+      <small>Public beta &nbsp;·&nbsp; Node.js 24 &nbsp;·&nbsp; No account required</small>
+    </section>
+    <section id="tour" aria-label="Editor previews">
+      <div class="previews" role="group" aria-label="Choose a preview">
+        <a href="assets/screenshots/studio.png" aria-current="true" data-caption="Explore the five layers of Moonfall, the sample artwork included with Pixa.">Studio</a>
+        <a href="assets/demonstrations/workspace.gif" data-caption="Switch to Canvas for more drawing space, then return to Studio with your work intact.">Canvas</a>
+        <a href="assets/demonstrations/hue.gif" data-caption="Select sky colors in Used Colors and shift their hue while preserving brightness and saturation.">Hue shift</a>
+        <a href="assets/demonstrations/palettes.gif" data-caption="Try Sunset and Glacier on the same scene. Save both palettes in your project.">Palette swaps</a>
+        <a href="assets/demonstrations/sprites.gif" data-caption="Create a row of five 8 × 8 sprites, then isolate a cell to draw a heart.">Sprite sheets</a>
+      </div>
+      <figure>
+        <a href="assets/screenshots/studio.png" title="Open the full-size preview">
+          <img id="preview" src="assets/screenshots/studio.png" width="1350" height="820" alt="Pixa Studio showing the Moonfall cottage and its five layers">
+        </a>
+        <figcaption aria-live="polite">Explore the five layers of Moonfall, the sample artwork included with Pixa.</figcaption>
+      </figure>
+    </section>
+    <section id="install">
+      <div>
+        <h2>Start drawing</h2>
+        <p>Your browser shows the editor. Your Windows PC stores your projects and backups. Keep the console open while you paint.</p>
+      </div>
+      <div>
+        <ol>
+          <li>Install <a href="https://nodejs.org/en/download">Node.js 24</a> on Windows.</li>
+          <li>Download <strong>Project-Pixa.zip</strong> from <a href="https://github.com/mustafaIhssan/project-pixa/releases">GitHub Releases</a> and extract it.</li>
+          <li>Double-click <strong>Project Pixa.cmd</strong> to open Pixa in your browser.</li>
+        </ol>
+        <p>Only see source code? <a href="https://github.com/mustafaIhssan/project-pixa#installation">Build from source</a>.</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>Made by <a href="https://github.com/mustafaIhssan">Mustafa Ihssan</a></span>
+    <a href="https://github.com/mustafaIhssan/project-pixa/issues/new/choose">Give feedback</a>
+    <a href="https://github.com/mustafaIhssan/project-pixa/blob/main/LICENSE">MIT license</a>
+  </footer>
+  <script>
+    const preview = document.querySelector('#preview');
+    const choices = document.querySelectorAll('.previews a');
+    for (const choice of choices) {
+      choice.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        for (const link of choices) link.removeAttribute('aria-current');
+        choice.setAttribute('aria-current', 'true');
+        preview.src = choice.href;
+        preview.parentElement.href = choice.href;
+        preview.alt = choice.textContent + ' preview in Pixa';
+        document.querySelector('figcaption').textContent = choice.dataset.caption;
+      });
+    }
+  </script>
+</body>
+</html>

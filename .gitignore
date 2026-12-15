@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.tools/
+Pixa/
+*.log
+Project-Pixa.zip
+Project-Pixa-GitHub.zip

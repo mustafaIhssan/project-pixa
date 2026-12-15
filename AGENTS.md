@@ -1,0 +1,3 @@
+# Working on Pixa
+
+Keep normal use offline and single-user. Read docs/PRODUCT_SPEC.md and docs/ROADMAP.md before changing scope. Keep raster decisions independent of React and editing changes undoable. Protect the workspace and linked files. Use separate temporary PIXA_HOME directories for tests. Avoid shipping any user data, device secrets, private certificates or test profiles. Run type checks, engine and server tests, the production build and browser tests after edits. Update docs for visible changes.
