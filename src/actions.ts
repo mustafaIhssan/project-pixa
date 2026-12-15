@@ -1,4 +1,4 @@
-import { frameTotal, mapCels, materialize } from './animation';
+import { at, frameTotal, mapCels, materialize } from './animation';
 import {
   blank,
   box,
@@ -12,7 +12,19 @@ import {
   unpack,
 } from './engine';
 import { editLayers } from './groups';
-import { convertAnimationToSheet, convertSheetToAnimation, stepFrame } from './frames';
+import {
+  addAnimation,
+  convertAnimationToSheet,
+  convertSheetToAnimation,
+  deleteFrames,
+  goFrame,
+  newFrame,
+  stepAnimation,
+  stepFrame,
+} from './frames';
+import { onionSettings } from './onion';
+import { pausePlayback, togglePlay } from './player';
+import { selectedFrames, toggleTimeline } from './timeline';
 import { duplicate, merge, remove } from './layers';
 import { nudgeSelection, selectionCommand } from './selectdialogs';
 import { resampleSaved } from './selection';
@@ -90,12 +102,26 @@ const binds = {
   Paste: 'Ctrl+V',
   'Radial menu': 'Q',
   Grid: "Ctrl+'",
+  // Animation. Enter plays only when no transform, dialog or text field takes it.
+  Play: 'Enter',
+  'Previous frame': ',',
+  'Next frame': '.',
+  'First frame': 'Alt+,',
+  'Last frame': 'Alt+.',
+  'Previous animation': 'Alt+ArrowUp',
+  'Next animation': 'Alt+ArrowDown',
+  'New frame': 'Alt+F',
+  'New blank frame': 'Alt+Shift+F',
+  'Delete frame': 'Alt+Delete',
+  'Onion skin': 'O',
+  Timeline: '',
 };
 export const shortcuts = () => ({ ...binds, ...ui.opts.bindings });
-// Bindings may list alternatives separated by commas, such as "Delete, Backspace".
+// Bindings may list alternatives separated by commas, such as "Delete, Backspace". A comma
+// at the start or after + is the comma key itself, as in "," and "Alt+,".
 export const matches = (binding: string, key: string) =>
   String(binding)
-    .split(',')
+    .split(/(?<!(?:^|\+)\s*),/)
     .some((k) => k.trim() && k.trim().toLowerCase() === key.toLowerCase());
 export const menus = {
   File: [
@@ -180,13 +206,26 @@ export const menus = {
     'Preview',
     'Tiling',
     'Hide panels',
-    // Temporary frame stepping until the timeline arrives.
+  ],
+  Animation: [
+    'Play',
     'Previous frame',
     'Next frame',
+    'First frame',
+    'Last frame',
+    'Previous animation',
+    'Next animation',
+    'New frame',
+    'New blank frame',
+    'Delete frame',
+    'New animation',
+    'Onion skin',
+    'Timeline',
   ],
   Window: [
     'Studio',
     'Canvas',
+    'Timeline',
     'Layers',
     'History',
     'Used Colors',
@@ -399,12 +438,48 @@ export function run(cmd: string) {
     case 'Convert animation to sheet':
       convertAnimationToSheet();
       break;
+    case 'Play':
+      togglePlay();
+      break;
     case 'Next frame':
-    case 'Previous frame': {
-      const { a, f } = stepFrame(cmd === 'Next frame' ? 1 : -1);
-      notify(doc.animations[a].name + ' · frame ' + (f + 1) + ' of ' + doc.animations[a].frames.length);
+    case 'Previous frame':
+      pausePlayback();
+      stepFrame(cmd === 'Next frame' ? 1 : -1, true);
+      ui.frames = null;
+      break;
+    case 'First frame':
+    case 'Last frame': {
+      pausePlayback();
+      const { a } = at(doc);
+      goFrame(a, cmd === 'First frame' ? 0 : doc.animations[a].frames.length - 1);
+      ui.frames = null;
       break;
     }
+    case 'Previous animation':
+    case 'Next animation':
+      pausePlayback();
+      stepAnimation(cmd === 'Next animation' ? 1 : -1);
+      ui.frames = null;
+      break;
+    case 'New frame':
+    case 'New blank frame':
+      if (newFrame(cmd === 'New blank frame')) ui.frames = null;
+      break;
+    case 'Delete frame':
+      if (deleteFrames(selectedFrames())) ui.frames = null;
+      break;
+    case 'New animation':
+      addAnimation();
+      break;
+    case 'Onion skin': {
+      const o = onionSettings(ui.opts.onion);
+      opt({ onion: { ...o, on: !o.on } });
+      if (!o.on && frameTotal(doc) < 2) notify('Onion skin shows other frames · add one with New frame');
+      break;
+    }
+    case 'Timeline':
+      toggleTimeline();
+      break;
     case 'Crop to selection':
       if (sel) {
         let b = box(sel, doc.w, doc.h);
@@ -526,20 +601,23 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  let key =
-    (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') +
-    (e.altKey ? 'Alt+' : '') +
-    (e.shiftKey ? 'Shift+' : '') +
-    (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  const mods =
+    (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '');
+  let key = mods + (e.key.length === 1 ? e.key.toUpperCase() : e.key);
   const bound = shortcuts();
   let cmd = Object.keys(bound).find((s) => matches(bound[s], key));
+  // Option on Apple keyboards changes the character, so Alt+, arrives as ≤. Use the key's position.
+  const plain = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : { Comma: ',', Period: '.' }[e.code];
+  if (!cmd && e.altKey && plain) cmd = Object.keys(bound).find((s) => matches(bound[s], mods + plain));
+  // Enter on a focused button presses that button instead of playing.
+  if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, a, [contenteditable]')) return;
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
   // With a selection tool and a selection, arrows move the outline before navigating cells.
   if (/^(Shift\+)?Arrow/.test(key) && nudgeSelection(e.key, e.shiftKey)) {
     e.preventDefault();
     return;
   }
-  if (ui.isolated != null && e.key.startsWith('Arrow')) {
+  if (ui.isolated != null && e.key.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey) {
     isolate(
       Math.max(
         0,

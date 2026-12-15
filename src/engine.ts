@@ -554,6 +554,20 @@ export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) 
   if (damage) t.restore();
   return target;
 }
+/**
+ * composite() for a frame other than the one on the stage, such as timeline thumbnails,
+ * onion skins and the Preview player. The stage's cached layer surfaces are kept.
+ */
+export function compositeApart(d: Doc, target = canvas(d.w, d.h)) {
+  const kept = new Map(surfaces);
+  surfaces.clear();
+  try {
+    return composite(d, target);
+  } finally {
+    surfaces.clear();
+    for (const [k, v] of kept) surfaces.set(k, v);
+  }
+}
 // Clipped layers clip to the nearest base below them within the same group buffer.
 function draw(
   d: Doc,

@@ -16,7 +16,11 @@ import {
   pixels,
   rgb,
 } from './engine';
+import { at, frameTotal } from './animation';
+import { onionImage } from './framecache';
 import { shiftPixels } from './groups';
+import { onionSettings } from './onion';
+import { pausePlayback } from './player';
 import {
   commit,
   doc,
@@ -44,6 +48,7 @@ let clickCandidate: any;
 let stage: HTMLDivElement,
   art: HTMLCanvasElement,
   overlay: HTMLCanvasElement,
+  onion: HTMLCanvasElement,
   drag: any,
   space = false,
   timer,
@@ -91,7 +96,25 @@ export function redraw() {
 }
 let last,
   oldArt,
-  shown: any[] = [];
+  shown: any[] = [],
+  ghosts: any[] = [];
+// Onion skins sit under the artwork in their own canvas and never reach exports. They are
+// composed again only when the document, the settings or the canvas change.
+function drawOnion() {
+  if (!onion) return;
+  const raw = ui.opts.onion,
+    off = ui.playing || !!ui.previewImage,
+    inputs = [onion, doc, raw, off, onion.width, onion.height];
+  if (inputs.every((v, i) => v === ghosts[i])) return;
+  const o = onionSettings(raw),
+    { key, image } = onionImage(doc, off ? { ...o, on: false } : o),
+    same = inputs.every((v, i) => i === 1 || i === 2 || i === 3 || v === ghosts[i]) && key === ghosts[6];
+  ghosts = [...inputs, key];
+  if (same) return;
+  const g = onion.getContext('2d')!;
+  g.clearRect(0, 0, onion.width, onion.height);
+  if (image && image.width === onion.width && image.height === onion.height) g.putImageData(image, 0, 0);
+}
 // Selection, color highlight and mask overlays are built as one image and only when
 // their inputs change, instead of one fillRect per pixel on every frame.
 function drawOverlay() {
@@ -132,7 +155,9 @@ function draw() {
   }
   let { w, h } = doc;
   drawOverlay();
-  let mini = document.querySelector<HTMLCanvasElement>('#mini');
+  drawOnion();
+  // The Preview player draws its own frames unless it mirrors the canvas.
+  let mini = document.querySelector<HTMLCanvasElement>('#mini[data-live]');
   if (mini) {
     let ctx = mini.getContext('2d');
     ctx.clearRect(0, 0, w, h);
@@ -406,6 +431,16 @@ function pinch() {
     r: Math.atan2(b[1] - a[1], b[0] - a[0]),
   };
 }
+// A quick two-finger horizontal swipe in Canvas mode, without pinching, steps frames.
+function swiped(g) {
+  if (ui.mode !== 'Canvas' || g.n !== 2 || !g.end || Date.now() - g.time > 600) return false;
+  if (!doc.animations || doc.animations[at(doc).a].frames.length < 2 || frameTotal(doc) < 2) return false;
+  const dx = g.end.x - g.start.x,
+    dy = g.end.y - g.start.y;
+  return (
+    Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) * 0.5 && Math.abs(g.end.d / (g.start.d || 1) - 1) < 0.2
+  );
+}
 function down(e) {
   if (e.button === 2 && ui.opts.rightMenu) return set({ radial: [e.clientX, e.clientY] });
   if (e.pointerType === 'touch' && drag?.pen) return;
@@ -415,11 +450,16 @@ function down(e) {
     fingers.clear();
   }
   stage.setPointerCapture(e.pointerId);
+  // The canvas takes keyboard focus, so Enter plays instead of pressing the last button used.
+  if (document.activeElement !== stage) stage.focus({ preventScroll: true });
   if (e.pointerType === 'touch') {
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (fingers.size >= 2) {
       cancel();
-      gesture = { ...pinch(), n: fingers.size, time: Date.now(), z: ui.zoom, angle: ui.angle };
+      const p = pinch();
+      gesture = { ...p, n: fingers.size, time: Date.now(), z: ui.zoom, angle: ui.angle };
+      // The start, for telling a quick two-finger swipe (frame stepping) from panning.
+      gesture.start = { x: p.x, y: p.y, d: p.d, ox: ui.ox, oy: ui.oy };
       return;
     }
   }
@@ -434,6 +474,8 @@ function down(e) {
           ? 'Eyedropper'
           : ui.tool;
   if (tool === 'Zoom') return zoom(ui.zoom * (e.button === 2 ? 0.5 : 2), e.clientX, e.clientY);
+  // Pressing to draw or select pauses playback on the frame shown.
+  if (tool !== 'Hand' && tool !== 'Rotate') pausePlayback();
   if (e.pointerType === 'touch')
     timer = setTimeout(() => {
       cancel();
@@ -547,6 +589,7 @@ function move(e) {
   }
   if (gesture && fingers.size >= 2) {
     let p = pinch();
+    gesture.end = p;
     if (Math.abs(p.d - gesture.d) > 5 || Math.hypot(p.x - gesture.x, p.y - gesture.y) > 5)
       gesture.moved = true;
     if (gesture.moved) {
@@ -585,6 +628,16 @@ function up(e) {
   if (gesture) {
     if (!fingers.size) {
       if (!gesture.moved && Date.now() - gesture.time < 450) execute(ui.opts.gestures[gesture.n]);
+      else if (swiped(gesture)) {
+        // Undo the pan of the swipe itself, then step: swiping left shows the next frame.
+        Object.assign(ui, {
+          ox: gesture.start.ox,
+          oy: gesture.start.oy,
+          zoom: gesture.z,
+          angle: gesture.angle,
+        });
+        execute(gesture.end.x < gesture.start.x ? 'Next frame' : 'Previous frame');
+      }
       gesture = null;
       if (Math.abs(ui.angle % 360) < 4) ui.angle = 0;
       render();
@@ -658,6 +711,7 @@ export function Stage() {
         stage = e;
       }}
       className="stage"
+      tabIndex={-1}
       style={{ backgroundColor: ui.opts.surface, cursor: ui.tool === 'Hand' ? 'grab' : 'crosshair' }}
       onPointerDown={down}
       onPointerMove={move}
@@ -715,6 +769,15 @@ export function Stage() {
           width={doc.w}
           height={doc.h}
           style={style}
+        />
+        <canvas
+          ref={(e) => {
+            onion = e;
+          }}
+          className="onion"
+          width={doc.w}
+          height={doc.h}
+          style={{ ...style, zIndex: -1, visibility: ui.previewImage ? 'hidden' : 'visible' }}
         />
         {(ui.grid || (z >= 14 && !ui.opts.noGrid)) && (
           <div
