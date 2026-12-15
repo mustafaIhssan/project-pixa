@@ -1,11 +1,14 @@
 // Command-line export without the server or a browser. Reads a .pixa file or a project
-// from the workspace and writes PNG, sprite and texture atlas files.
+// from the workspace and writes PNG, sprite, texture atlas, sprite sheet, GIF, APNG and
+// frame ZIP files.
 import fs from 'node:fs';
 import path from 'node:path';
 import { strToU8 } from 'fflate';
 import { cell, unpack } from './src/engine.ts';
 import { flatten } from './src/flatten.ts';
 import { atlas, encodePng } from './src/atlas.ts';
+import { spriteSheet } from './src/spritesheet.ts';
+import { animationFiles, frameFiles, zip } from './src/animexport.ts';
 
 const usage = `Usage: node cli.mjs <file.pixa | project id | project name> [options]
 
@@ -13,6 +16,10 @@ const usage = `Usage: node cli.mjs <file.pixa | project id | project name> [opti
   --atlas         Packed texture atlas PNG and TexturePacker JSON Hash
   --json-array    Write the atlas JSON as JSON Array (implies --atlas)
   --sprites       One PNG per sheet cell
+  --sheet         Sprite sheet PNG (one row per animation) and JSON with durations and tags
+  --gif           One GIF per animation
+  --apng          One APNG per animation
+  --frames        ZIP with one PNG per frame and animation.json
   --scale N       Whole-number scale from 1 to 16 (default 1)
   --padding N     Atlas padding in pixels (default 1)
   --extrude       Repeat atlas sprite edges by 1 pixel
@@ -44,7 +51,8 @@ function parse(argv) {
     if (a === '--help' || a === '-h') {
       console.log(usage);
       process.exit(0);
-    } else if (a === '--png' || a === '--atlas' || a === '--sprites') o.formats.add(a.slice(2));
+    } else if (['--png', '--atlas', '--sprites', '--sheet', '--gif', '--apng', '--frames'].includes(a))
+      o.formats.add(a.slice(2));
     else if (a === '--json-array') {
       o.array = true;
       o.formats.add('atlas');
@@ -124,8 +132,15 @@ try {
     k = o.scale,
     s = doc.sheet;
   if (doc.w * k * doc.h * k > 33554432 || Math.max(doc.w, doc.h) * k > 16384) fail('Reduce the export scale');
-  const flat = flatten(doc, (m) => console.warn('Warning: ' + m)),
-    files = new Map();
+  const warned = new Set(),
+    warn = (m) => {
+      if (!warned.has(m)) console.warn('Warning: ' + m);
+      warned.add(m);
+    },
+    compose = (frame) => flatten(frame, warn),
+    flat = compose(doc),
+    files = new Map(),
+    notices = [];
   if (o.formats.has('png'))
     files.set(name + '.png', encodePng(scaled(flat, doc.w, [0, 0, doc.w, doc.h], k), doc.w * k, doc.h * k));
   if (o.formats.has('atlas')) {
@@ -153,6 +168,19 @@ try {
       while (files.has(n + '.png')) n += '_' + i;
       files.set(n + '.png', encodePng(scaled(flat, doc.w, cell(s, i), k), s.cw * k, s.ch * k));
     }
+  if (o.formats.has('sheet')) {
+    const sheet = spriteSheet(doc, compose, { name: name + '_sheet', scale: k });
+    files.set(name + '_sheet.png', encodePng(sheet.pixels, sheet.w, sheet.h));
+    files.set(name + '_sheet.json', strToU8(JSON.stringify(sheet.data, null, 2)));
+  }
+  for (const format of ['GIF', 'APNG'])
+    if (o.formats.has(format.toLowerCase())) {
+      const out = animationFiles(doc, format, compose, { scale: k });
+      for (const [n, bytes] of Object.entries(out.files)) files.set(name + '_' + n, bytes);
+      notices.push(...out.notices);
+    }
+  if (o.formats.has('frames'))
+    files.set(name + '_frames.zip', zip(frameFiles(doc, compose, { scale: k }).files));
   // Check every target before writing anything, so a refusal leaves no partial export.
   for (const n of files.keys()) {
     const target = path.join(out, n);
@@ -168,6 +196,7 @@ try {
     fs.writeFileSync(path.join(out, n), bytes, { flag: o.force ? 'w' : 'wx' });
     console.log('Wrote ' + path.join(out, n));
   }
+  for (const m of notices) console.log('Note: ' + m);
 } catch (e) {
   fail(e.message);
 }
