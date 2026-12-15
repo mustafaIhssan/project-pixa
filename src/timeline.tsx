@@ -240,13 +240,19 @@ const popAt = (e: { currentTarget: Element }) => {
   return { x: Math.max(4, Math.min(innerWidth - 250, r.left)), y: r.top };
 };
 const popStyle = (p: { x: number; y: number }) => ({ left: p.x, bottom: Math.max(4, innerHeight - p.y + 4) });
+// Pressing elsewhere or Escape closes a menu.
 function useAway(selector: string, close: () => void) {
   useEffect(() => {
     const away = (e: globalThis.PointerEvent) => {
-      if (!(e.target as Element).closest?.(selector)) close();
-    };
+        if (!(e.target as Element).closest?.(selector)) close();
+      },
+      key = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && close();
     document.addEventListener('pointerdown', away, true);
-    return () => document.removeEventListener('pointerdown', away, true);
+    addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      removeEventListener('keydown', key);
+    };
   }, []);
 }
 
