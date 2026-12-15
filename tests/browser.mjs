@@ -538,6 +538,73 @@ try {
     assert.equal(await half(false), left, 'undo reverts the stroke');
     assert.equal(await half(true), right, 'undo reverts the mirrored copy');
   }
+  // GIF export: a two-frame animation downloads as a GIF89a with two image descriptors,
+  // and the browser's own decoder sees two 100 ms frames.
+  {
+    const menu = async (m, t) => {
+      await p.locator('nav').getByText(m, { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    // A dot in each half, so neither cell is empty.
+    const r = await p.locator('.paper canvas').first().boundingBox();
+    for (const x of [0.2, 0.7]) await p.mouse.click(r.x + r.width * x, r.y + r.height * 0.5);
+    await delay(120);
+    await menu('Image', 'Sprite sheet');
+    await p.getByText(/^Set sheet layout/).click();
+    await p.getByLabel('Width', { exact: true }).fill('16');
+    await p.getByLabel('Columns', { exact: true }).fill('2');
+    await click('Apply boundaries');
+    await menu('Image', 'Convert sheet to animation');
+    await wait('2 frames in 1 animation');
+    await click('Export');
+    await p.locator('.dialog select').first().selectOption('GIF');
+    const down = p.waitForEvent('download');
+    await click('Download');
+    const gif = await down;
+    assert.match(gif.suggestedFilename(), /\.gif$/);
+    const b = fs.readFileSync(await gif.path());
+    assert.equal(b.subarray(0, 6).toString('latin1'), 'GIF89a');
+    // Walk the blocks: extensions and image data are sub-block chains.
+    let i = 13 + (b[10] & 0x80 ? 3 * (2 << (b[10] & 7)) : 0),
+      images = 0;
+    const skip = () => {
+      while (b[i]) i += b[i] + 1;
+      i++;
+    };
+    while (b[i] !== 0x3b) {
+      if (b[i] === 0x21) {
+        i += 2;
+        skip();
+      } else {
+        assert.equal(b[i], 0x2c, 'image descriptor');
+        images++;
+        const packed = b[i + 9];
+        i += 10 + (packed & 0x80 ? 3 * (2 << (packed & 7)) : 0) + 1;
+        skip();
+      }
+    }
+    assert.equal(images, 2);
+    const decoded = await p.evaluate(async (data) => {
+      if (!('ImageDecoder' in self)) return null;
+      const dec = new ImageDecoder({
+        data: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+        type: 'image/gif',
+      });
+      await dec.tracks.ready;
+      const t = dec.tracks.selectedTrack,
+        frames = [];
+      for (let k = 0; k < t.frameCount; k++) {
+        const { image } = await dec.decode({ frameIndex: k });
+        frames.push(image.duration);
+        image.close();
+      }
+      return { frames, loop: t.repetitionCount };
+    }, b.toString('base64'));
+    if (decoded) assert.deepEqual(decoded, { frames: [100000, 100000], loop: Infinity });
+    console.log(
+      decoded ? 'GIF decoded by the browser' : 'ImageDecoder unavailable, GIF checked by structure',
+    );
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

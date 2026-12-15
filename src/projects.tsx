@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { useState } from 'react';
 import { filePicker, read, resize, run, transform } from './actions';
-import { colorsIn, frameTotal, mapCels } from './animation';
+import { at, colorsIn, frameTotal, mapCels } from './animation';
 import { blank, canvas, cell, col, composite, current, hex, nearest, pixels, remap, single } from './engine';
 import { encodeIndexedPNG } from './png';
 import { spriteSheet } from './spritesheet';
@@ -522,6 +522,7 @@ export function Export() {
     [from, F] = useState(1),
     [to, U] = useState(doc.sheet.rows * doc.sheet.cols),
     [indexed, X] = useState(false),
+    [which, W] = useState('Current animation'),
     [busy, A] = useState(false),
     [pack, K] = useState({ preset: 'JSON Hash', padding: 1, extrude: false, pot: false, dropEmpty: true });
   // Indexed PNGs keep doc.palette slots, recolored by the active variation, so palette-swap
@@ -536,6 +537,7 @@ export function Export() {
     A(true);
     try {
       let name = doc.name.replace(/[^\w -]/g, '_') || 'Pixa',
+        notices: string[] = [],
         files = {},
         s = doc.sheet;
       function image(c, r = [0, 0, c.width, c.height], k = 1) {
@@ -548,10 +550,34 @@ export function Export() {
         return a;
       }
       if (type === 'PIXA') download(new Blob([await work({ d: doc })]), name + '.pixa');
-      else if (['PSD', 'ASEPRITE'].includes(type)) {
+      else if (type === 'PSD') {
         let { encode } = await import('./formats');
-        download(new Blob([encode(doc, type)]), name + '.' + type.toLowerCase());
-        if (frameTotal(doc) > 1) notify(type + ' export holds the current frame only');
+        download(new Blob([encode(doc, type)]), name + '.psd');
+        if (frameTotal(doc) > 1) notify('PSD export holds the current frame only');
+      } else if (type === 'ASEPRITE') {
+        // Every frame of every animation, one tag per animation, with linked cels.
+        let { encodeAseprite } = await import('./formats'),
+          out = encodeAseprite(doc);
+        download(new Blob([out.bytes as any]), name + '.aseprite');
+        notices = out.notices;
+      } else if (['GIF', 'APNG', 'Frames (ZIP)'].includes(type)) {
+        // One file per animation, or a ZIP of them for All animations.
+        let M = await import('./animexport'),
+          compose = (f) => pixels(composite(f)),
+          all = doc.animations.length > 1 && which === 'All animations',
+          animations = all ? undefined : [at(doc).a],
+          options = { scale: +scale, animations, name },
+          label = all ? '' : '_' + M.animationNames(doc)[at(doc).a];
+        if (type === 'Frames (ZIP)') {
+          let out = M.frameFiles(doc, compose, options);
+          download(new Blob([M.zip(out.files) as any]), name + label + '_frames.zip');
+        } else {
+          let out = M.animationFiles(doc, type as 'GIF' | 'APNG', compose, options),
+            [only] = Object.values(out.files);
+          notices = out.notices;
+          if (all) download(new Blob([M.zip(out.files) as any]), name + '_' + type.toLowerCase() + '.zip');
+          else download(new Blob([only as any]), name + label + '.' + type.toLowerCase());
+        }
       } else if (type === 'Sprite sheet') {
         // One row per animation and one column per frame, with TexturePacker JSON and frame tags.
         let { encodePng } = await import('./atlas'),
@@ -649,6 +675,7 @@ export function Export() {
         download(new Blob([zipSync(files, { level: 0 }) as any]), name + '.zip');
       }
       modal();
+      if (notices.length) notify(notices.join(' '));
     } catch (e) {
       notify(e.message);
     } finally {
@@ -680,6 +707,9 @@ export function Export() {
             'Resolutions',
             'Atlas',
             'Sprite sheet',
+            'GIF',
+            'APNG',
+            'Frames (ZIP)',
             'Palette texture',
             'Metadata',
           ]}
@@ -739,15 +769,42 @@ export function Export() {
         'WebP',
         'Atlas',
         'Sprite sheet',
+        'GIF',
+        'APNG',
+        'Frames (ZIP)',
       ].includes(type) && (
         <label>
           Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>
       )}
-      {['PSD', 'ASEPRITE'].includes(type) && (
+      {['GIF', 'APNG', 'Frames (ZIP)'].includes(type) && doc.animations.length > 1 && (
+        <label>
+          Animations
+          <Choice value={which} items={['Current animation', 'All animations']} on={W} />
+        </label>
+      )}
+      {type === 'GIF' && (
+        <small>
+          Loops or plays once like the animation, with its direction. 1-bit transparency, at most 256 colors
+          per frame, and durations in 10 ms steps.
+        </small>
+      )}
+      {type === 'APNG' && <small>Animated PNG with full alpha and exact durations.</small>}
+      {type === 'Frames (ZIP)' && (
+        <small>
+          One PNG per frame in a folder per animation, with durations and pivots in animation.json.
+        </small>
+      )}
+      {type === 'PSD' && (
         <small>
           Basic RGBA layers of the current frame only. Use PIXA to preserve frames, masks, effects and
           variants.
+        </small>
+      )}
+      {type === 'ASEPRITE' && (
+        <small>
+          Every frame, a tag per animation, durations, linked cels and groups. Pivots, effects and variants
+          stay in PIXA.
         </small>
       )}
       <div className="row">

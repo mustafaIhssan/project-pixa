@@ -13,7 +13,7 @@ export function crc32(bytes: Uint8Array, start = 0, end = bytes.length) {
   for (let i = start; i < end; i++) c = table[(c ^ bytes[i]) & 255] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
-function chunk(type: string, data: Uint8Array) {
+export function chunk(type: string, data: Uint8Array) {
   const out = new Uint8Array(data.length + 12),
     v = new DataView(out.buffer);
   v.setUint32(0, data.length);
@@ -22,25 +22,8 @@ function chunk(type: string, data: Uint8Array) {
   v.setUint32(8 + data.length, crc32(out, 4, 8 + data.length));
   return out;
 }
-// rows holds bytes per pixel × width bytes for each row; every row gets filter 0.
-function png(w: number, h: number, colorType: number, rows: Uint8Array, extra: Uint8Array[] = []) {
-  if (!(w > 0 && h > 0)) throw Error('Image is empty');
-  const stride = rows.length / h,
-    raw = new Uint8Array((stride + 1) * h);
-  for (let y = 0; y < h; y++) raw.set(rows.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
-  const head = new Uint8Array(13),
-    v = new DataView(head.buffer);
-  v.setUint32(0, w);
-  v.setUint32(4, h);
-  head[8] = 8;
-  head[9] = colorType;
-  const parts = [
-    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', head),
-    ...extra,
-    chunk('IDAT', zlibSync(raw, { level: 9 })),
-    chunk('IEND', new Uint8Array(0)),
-  ];
+export const SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+export function concat(parts: Uint8Array[]) {
   const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
   let o = 0;
   for (const p of parts) {
@@ -48,6 +31,35 @@ function png(w: number, h: number, colorType: number, rows: Uint8Array, extra: U
     o += p.length;
   }
   return out;
+}
+// The IHDR chunk for 8-bit samples of a color type.
+export function header(w: number, h: number, colorType: number) {
+  if (!(w > 0 && h > 0)) throw Error('Image is empty');
+  const head = new Uint8Array(13),
+    v = new DataView(head.buffer);
+  v.setUint32(0, w);
+  v.setUint32(4, h);
+  head[8] = 8;
+  head[9] = colorType;
+  return chunk('IHDR', head);
+}
+// The zlib stream of image data: rows holds bytes per pixel × width bytes for each row,
+// and every row gets filter 0.
+export function imageData(rows: Uint8Array, h: number) {
+  const stride = rows.length / h,
+    raw = new Uint8Array((stride + 1) * h);
+  for (let y = 0; y < h; y++) raw.set(rows.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  return zlibSync(raw, { level: 9 });
+}
+function png(w: number, h: number, colorType: number, rows: Uint8Array, extra: Uint8Array[] = []) {
+  const head = header(w, h, colorType);
+  return concat([
+    SIGNATURE,
+    head,
+    ...extra,
+    chunk('IDAT', imageData(rows, h)),
+    chunk('IEND', new Uint8Array(0)),
+  ]);
 }
 // 8-bit RGBA PNG (color type 6).
 export function encodeRGBA(p: Uint32Array, w: number, h: number) {

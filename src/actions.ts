@@ -261,8 +261,11 @@ export async function read(file: Blob, name: string, as = 'Open') {
       return openDoc(d);
     }
     if (/\.(psd|aseprite|ase)$/i.test(name)) {
-      const { decode } = await import('./formats');
-      return openDoc(decode(new Uint8Array(await file.arrayBuffer()), name));
+      const { decodeFile } = await import('./formats'),
+        { doc: d, notices } = decodeFile(new Uint8Array(await file.arrayBuffer()), name);
+      await openDoc(d);
+      if (notices.length) notify(notices.join(' '));
+      return;
     }
     let c = await bitmap(file);
     if (as === 'Import as layer') {

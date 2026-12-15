@@ -31,6 +31,9 @@
 - PIXA version 2 stores frames and each unique cel once. Version 1 projects open as one animation with one frame. Undo history keeps frames.
 - Image → Convert sheet to animation turns each sprite sheet row into an animation and each cell into a frame. Image → Convert animation to sheet does the reverse.
 - Export → Sprite sheet writes a PNG with one row per animation and one column per frame, plus TexturePacker JSON with frame durations and Aseprite-style frame tags. A linked PNG of a project with several frames writes the whole sheet.
+- Export → GIF and APNG write each animation with its durations, direction and loop, and Export → Frames (ZIP) writes one PNG per frame with animation.json. With several animations, All animations exports them together. GIF rounds durations to 10 ms steps and reduces frames above 256 colors with a notice; APNG keeps full alpha and exact durations.
+- Aseprite files open with every frame: tags become animations (frames outside every tag go into "Untagged"), linked cels stay linked, group layers become groups, and grayscale and indexed files convert to RGBA. A notice names dropped tilemap layers, user data and slices. Aseprite export writes every frame of every animation with a tag per animation, durations, linked cels and group layers.
+- The command line gains `--sheet`, `--gif`, `--apng` and `--frames`.
 - Replace colors and Hue shift choose All frames, This animation or This frame. Palette edits, swaps, reduction and color mode changes recolor every frame.
 - Frames above 256 MB of unique pixels show a warning, and above 512 MB adding frames, animations or layers is refused.
 - On-canvas transform with Ctrl+T or Edit → Transform: drag handles to scale (Shift keeps proportions), the round handle or outside the box to rotate (Shift steps by 15°) and inside to move. An options bar takes exact values. Enter or Apply commits one undo step, Esc or Cancel restores.
