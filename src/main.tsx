@@ -307,6 +307,8 @@ function Tabs() {
               if (doc.id !== t.id) load(t.id);
             }}
             onDoubleClick={() => {
+              // Only the open document can be renamed. The first click opens another tab.
+              if (t.id !== doc.id) return;
               let name = prompt('Project name', doc.name);
               if (name) {
                 commit('Rename', { ...doc, name });

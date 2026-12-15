@@ -11,6 +11,7 @@ import {
   hsv,
   nearest,
   remap,
+  retarget,
   rgb,
   shift,
   visible,
@@ -375,15 +376,28 @@ export function Palette() {
       return locked[i] || hex(shift(col(ui.fg), h * k, (s * k) / 100, (v * k) / 100));
     }),
     lib = ui.library.palettes || {};
-  function change(p: string[]) {
+  // Indexed art follows the palette. Slot edits and equal-length swaps map by index;
+  // other changes keep colors that remain and move the rest to their nearest entry.
+  function change(p: string[], byIndex = false, key = '', label = 'Palette') {
     if (p.length) {
-      let palette = [...new Set(p)],
-        map = Object.fromEntries(doc.palette.map((c, i) => [c, palette[i % palette.length]]));
-      commit('Palette', {
-        ...doc,
-        palette,
-        layers: doc.indexed ? doc.layers.map((l) => ({ ...l, p: remap(l.p, map) })) : doc.layers,
-      });
+      let palette = byIndex ? p : [...new Set(p)],
+        map = retarget(
+          counts(doc.layers).map((x) => x.c),
+          doc.palette,
+          palette,
+          byIndex && palette.length === doc.palette.length,
+        );
+      commit(
+        label,
+        {
+          ...doc,
+          palette,
+          layers: doc.indexed ? doc.layers.map((l) => ({ ...l, p: remap(l.p, map) })) : doc.layers,
+        },
+        doc,
+        sel,
+        key,
+      );
     }
     set({ swatches: 'Palette' });
   }
@@ -444,10 +458,10 @@ export function Palette() {
         <div key={k} className="row">
           {k}
           <span />
-          <B on={() => change(lib[k].p)}>Use copy</B>
+          <B on={() => change(lib[k].p, true)}>Use copy</B>
           <B
             on={() => {
-              change(lib[k].p);
+              change(lib[k].p, true);
               commit('Link palette', { ...doc, master: k });
             }}
           >
@@ -472,7 +486,7 @@ export function Palette() {
             onChange={(e) => {
               let p = doc.palette.slice();
               p[i] = e.target.value.toUpperCase();
-              change(p);
+              change(p, true, 'palette-entry:' + i, 'Edit palette entry');
             }}
           />
         ))}

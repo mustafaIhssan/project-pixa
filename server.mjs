@@ -9,7 +9,16 @@ import QR from 'qrcode';
 const port = Number(process.env.PORT || 4273),
   root = path.resolve(process.env.PIXA_HOME || 'Pixa'),
   join = (...s) => path.join(root, ...s);
-for (const dir of ['Projects', 'Exports', 'Backups', 'Settings', 'Palettes', 'Brushes', 'References'])
+for (const dir of [
+  'Projects',
+  'Exports',
+  'Backups',
+  'Settings',
+  'Palettes',
+  'Brushes',
+  'References',
+  'Trash',
+])
   fs.mkdirSync(join(dir), { recursive: true });
 const settings = join('Settings', 'server.json'),
   config = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings)) : { folders: [], tokens: [] };
@@ -40,6 +49,20 @@ function allowed(req) {
 const local = (req) => req.socket.remoteAddress === '127.0.0.1' && !req.socket.encrypted;
 const token = (req) => digest(req.headers.cookie?.match(/(?:^|; )pixa=([a-f0-9]+)/)?.[1] || '');
 const auth = (req) => local(req) || config.tokens.includes(token(req));
+// The device behind a request. A session ID only authorizes writes from its own device.
+const identity = (req) => (local(req) ? 'local' : token(req));
+// Session IDs are private write credentials. Other clients only ever see public tags.
+const tagOf = (session) => sessions.get(session)?.tag ?? null;
+const byTag = (tag) => [...sessions].find(([, ws]) => ws.tag === tag)?.[0];
+const KEEP_BACKUPS = 100;
+function prune(id) {
+  const old = fs
+    .readdirSync(join('Backups'))
+    .filter((n) => n.startsWith(id + '-') && n.endsWith('.pixa'))
+    .sort((a, b) => +b.slice(25, -5) - +a.slice(25, -5))
+    .slice(KEEP_BACKUPS);
+  for (const n of old) fs.rmSync(join('Backups', n), { force: true });
+}
 const idok = (s) => /^[a-f0-9]{24}$/.test(s);
 function external(dir, name, writable = false) {
   const folder =
@@ -206,7 +229,31 @@ async function handler(req, res) {
           .map((n) => n.slice(25, -5))
           .reverse(),
       );
-    if (!post || owners.get(id) !== q.session || !sessions.has(q.session))
+    // Undo history lives beside the project so a portable PIXA copy stays lean.
+    const history = join('Projects', id + '.history');
+    if (!post && route === '/api/history') {
+      if (!fs.existsSync(history)) {
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return send(fs.readFileSync(history), 200, 'application/octet-stream');
+    }
+    if (post && route === '/api/trash') {
+      // Projects move to Trash instead of being deleted, and only while nobody edits them.
+      if (owners.has(id)) return send('Close this project on every device first', 423);
+      const stamp = Date.now();
+      for (const ext of ['.pixa', '.json', '.history'])
+        if (fs.existsSync(join('Projects', id + ext)))
+          fs.renameSync(join('Projects', id + ext), join('Trash', id + '-' + stamp + ext));
+      broadcast({ id, trashed: true });
+      return send(true);
+    }
+    if (
+      !post ||
+      owners.get(id) !== q.session ||
+      !sessions.has(q.session) ||
+      sessions.get(q.session).identity !== identity(req)
+    )
       return send('Take editing control first', 423);
     if (route === '/api/png') {
       let f = external(q.dir, q.name, true);
@@ -215,11 +262,19 @@ async function handler(req, res) {
       write(f, data);
       return send(digest(data));
     }
+    if (route === '/api/history') {
+      if (!fs.existsSync(file)) return send('Save the project first', 409);
+      if (data.length < 4 || data.readUInt16LE() !== 0x4b50) throw Error('Invalid archive');
+      write(history, data);
+      return send(true);
+    }
     if (route === '/api/project') {
       if (revision(file) !== (q.rev || '')) return send('A newer version exists', 409);
       if (data.readUInt16LE() !== 0x4b50) throw Error('Invalid archive');
-      if (fs.existsSync(file) && q.backup === '1')
+      if (fs.existsSync(file) && q.backup === '1') {
         write(join('Backups', id + '-' + Date.now() + '.pixa'), fs.readFileSync(file));
+        prune(id);
+      }
       write(file, data);
       const rev = digest(data);
       write(
@@ -236,7 +291,7 @@ async function handler(req, res) {
           thumb: q.thumb,
         }),
       );
-      broadcast({ id, rev, by: q.session });
+      broadcast({ id, rev, by: tagOf(q.session) });
       return send(rev);
     }
     send('Unknown route', 404);
@@ -251,8 +306,10 @@ function attach(server) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       let session = random();
       ws.local = local(req);
+      ws.identity = identity(req);
+      ws.tag = random().slice(0, 16);
       sessions.set(session, ws);
-      ws.send(JSON.stringify({ session }));
+      ws.send(JSON.stringify({ session, tag: ws.tag }));
       ws.alive = true;
       ws.on('pong', () => (ws.alive = true));
       ws.on('message', (b) => {
@@ -266,6 +323,7 @@ function attach(server) {
             }
             return;
           }
+          const owner = () => tagOf(owners.get(id));
           if (preview) {
             if (owners.get(id) === session)
               for (let s of sessions.values())
@@ -273,15 +331,16 @@ function attach(server) {
                   s.send(JSON.stringify({ id, preview }));
             return;
           }
-          if (grant && owners.get(id) === session && sessions.has(grant)) owners.set(id, grant);
+          const granted = grant && byTag(grant);
+          if (granted && owners.get(id) === session) owners.set(id, granted);
           if (take && owners.has(id) && owners.get(id) !== session) {
-            sessions.get(owners.get(id))?.send(JSON.stringify({ id, request: session }));
+            sessions.get(owners.get(id))?.send(JSON.stringify({ id, request: ws.tag }));
             return;
           }
           if (!owners.has(id)) owners.set(id, session);
           if (owners.get(id) !== session)
             sessions.get(owners.get(id))?.send(JSON.stringify({ id, watch: true }));
-          broadcast({ id, owner: owners.get(id) });
+          broadcast({ id, owner: owner() });
         } catch {
           ws.close();
         }

@@ -177,9 +177,21 @@ try {
   await click('Link and export');
   await delay(500);
   assert(fs.existsSync(dir + '/Exports/Untitled.png'));
+  // Undo history is written beside the project and survives reloading the page.
+  const histories = () => fs.readdirSync(dir + '/Projects').filter((n) => n.endsWith('.history'));
+  for (let i = 0; i < 60 && histories().length < 2; i++) await delay(100);
+  assert.equal(histories().length, 2, 'history saved for Moonfall and the new sheet');
   await p.reload();
   await wait('80 × 8 px');
   assert.equal(await paint(), drawn);
+  // History loads in the background after opening, so undo may need a moment.
+  for (let i = 0; i < 30 && (await paint()) !== blankSheet; i++) {
+    await btn('Undo');
+    await delay(100);
+  }
+  assert.equal(await paint(), blankSheet, 'undo after reload');
+  await btn('Redo');
+  assert.equal(await paint(), drawn, 'redo after reload');
   await btn('Gallery');
   await shot('gallery');
   await p.locator('.gallery button').filter({ hasText: 'Moonfall' }).click();

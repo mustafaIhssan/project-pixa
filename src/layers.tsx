@@ -3,15 +3,17 @@ import { composite, current, layer, pixels, uid, visible } from './engine';
 import {
   active,
   api,
+  clearSteps,
   commit,
   doc,
   insert,
   modal,
+  notify,
   patchLayer,
-  render,
-  save,
+  redoStack,
   sel,
   set,
+  snapshot,
   snapshots,
   ui,
   undo,
@@ -34,17 +36,27 @@ export function remove() {
   ui.mask = false;
   commit('Remove layers', { ...doc, layers, active: layers.at(-1).id });
 }
+// Merging bakes raw colors (never the previewed palette variation) and never silently
+// drops hidden content: merge down needs both layers visible, and flatten combines the
+// visible layers while keeping hidden ones as separate layers.
 export function merge(all = false) {
   let layers = doc.layers.slice(),
     i = layers.indexOf(current(doc)),
     a = all ? 0 : i - 1,
-    n = all ? layers.length : 2;
-  if (a < 0 || layers.slice(a, a + n).some((l) => l.locked)) return;
+    n = all ? layers.length : 2,
+    group = layers.slice(a, a + n),
+    shown = all ? group.filter((l) => visible(doc, l)) : group;
+  if (a < 0) return notify('No layer below to merge into');
+  if (group.some((l) => l.locked)) return notify('Unlock layers before merging');
+  if (!all && group.some((l) => !visible(doc, l))) return notify('Show both layers before merging');
+  if (!shown.length) return notify('No visible layers to flatten');
   let l = layer(all ? 'Flattened' : layers[a].name, 0);
-  l.p = pixels(composite({ ...doc, layers: layers.slice(a, a + n) }));
-  layers.splice(a, n, l);
+  l.p = pixels(composite({ ...doc, variant: -1, layers: shown }));
+  if (all) layers = [...group.filter((x) => !shown.includes(x)), l];
+  else layers.splice(a, n, l);
   ui.mask = false;
   commit('Merge layers', { ...doc, layers, active: l.id });
+  if (all && shown.length < group.length) notify('Hidden layers were kept');
 }
 function group() {
   let name = prompt('Group path · use / to nest', current(doc).group || 'Group');
@@ -121,7 +133,15 @@ export function Layers() {
                 min="0"
                 max="100"
                 value={l.opacity}
-                onChange={(e) => patchLayer({ opacity: Math.min(100, Math.max(0, +e.target.value)) })}
+                onChange={(e) => {
+                  if (e.target.value === '') return;
+                  patchLayer(
+                    { opacity: Math.min(100, Math.max(0, +e.target.value)) },
+                    'Layer opacity',
+                    l.id,
+                    'opacity:' + l.id,
+                  );
+                }}
               />
               %
             </label>
@@ -240,18 +260,23 @@ export function Layers() {
               </B>
             ))}
           </div>
+          {ui.historyDropped > 0 && (
+            <small>
+              {ui.historyDropped} older {ui.historyDropped === 1 ? 'step is' : 'steps are'} too large to keep
+              after closing
+            </small>
+          )}
           <div className="row">
             <B
               on={() => {
                 let label = prompt('Snapshot name');
-                if (label) {
-                  snapshots.push({ d: doc, s: sel, label });
-                  save(true);
-                  render();
-                }
+                if (label) snapshot(label);
               }}
             >
               Snapshot
+            </B>
+            <B disabled={!undoStack.length && !redoStack.length} on={clearSteps}>
+              Clear steps
             </B>
             <B
               on={async () => {
@@ -272,7 +297,13 @@ export function LayerProps() {
     i = doc.layers.indexOf(l);
   return (
     <>
-      <input key={l.id} defaultValue={l.name} onBlur={(e) => patchLayer({ name: e.target.value })} />
+      <input
+        key={l.id}
+        defaultValue={l.name}
+        onBlur={(e) => {
+          if (e.target.value !== l.name) patchLayer({ name: e.target.value }, 'Rename layer');
+        }}
+      />
       <div className="row">
         <B on={group} n="Folder">
           Group
@@ -286,7 +317,7 @@ export function LayerProps() {
         <input
           type="color"
           value={l.label || '#B5A0F5'}
-          onChange={(e) => patchLayer({ label: e.target.value })}
+          onChange={(e) => patchLayer({ label: e.target.value }, 'Layer label', l.id, 'label:' + l.id)}
         />
       </div>
       <Check label="Alpha lock" value={l.alpha} on={(alpha) => patchLayer({ alpha })} />
@@ -310,7 +341,7 @@ export function LayerProps() {
         <input
           type="color"
           value={l.fxColor || '#19191d'}
-          onChange={(e) => patchLayer({ fxColor: e.target.value })}
+          onChange={(e) => patchLayer({ fxColor: e.target.value }, 'Effect color', l.id, 'fx:' + l.id)}
         />
       </div>
       <div className="row">
