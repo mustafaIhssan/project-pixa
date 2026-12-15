@@ -1,7 +1,21 @@
 import { strToU8, zipSync } from 'fflate';
 import { useState } from 'react';
 import { filePicker, read, resize, run, transform } from './actions';
-import { blank, canvas, cell, col, composite, counts, current, hex, nearest, remap, single } from './engine';
+import {
+  blank,
+  canvas,
+  cell,
+  col,
+  composite,
+  counts,
+  current,
+  hex,
+  nearest,
+  pixels,
+  remap,
+  single,
+} from './engine';
+import { encodeIndexedPNG } from './png';
 import {
   api,
   commit,
@@ -21,7 +35,7 @@ import {
   work,
 } from './session';
 import { isolate } from './stage';
-import { B, Choice, Num, Range } from './widgets';
+import { B, Check, Choice, Num, Range } from './widgets';
 const presets = [8, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048]
   .map((n) => [n, n])
   .concat([
@@ -518,7 +532,16 @@ export function Export() {
     [pattern, P] = useState('{name}_{item}'),
     [from, F] = useState(1),
     [to, U] = useState(doc.sheet.rows * doc.sheet.cols),
+    [indexed, X] = useState(false),
     [busy, A] = useState(false);
+  // Indexed PNGs keep doc.palette slots, recolored by the active variation, so palette-swap
+  // shaders see the same indices. Other colors are appended while there is room.
+  const slots = (variant = doc.variant) => {
+    let map = doc.variants[variant]?.map;
+    return map ? doc.palette.map((c) => map[c] || c) : doc.palette;
+  };
+  const indexedPNG = (c: HTMLCanvasElement, palette = slots()) =>
+    encodeIndexedPNG(pixels(c), c.width, c.height, palette);
   async function go() {
     A(true);
     try {
@@ -561,7 +584,9 @@ export function Export() {
           ),
           name + '_palettes.png',
         );
-      } else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
+      } else if (type === 'PNG (indexed)')
+        download(new Blob([indexedPNG(image(composite(doc), undefined, +scale))]), name + '.png');
+      else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
         let out = image(composite(doc), undefined, +scale);
         if (type === 'JPEG') {
           // JPEG has no transparency: flatten onto white instead of black.
@@ -574,24 +599,27 @@ export function Export() {
         }
         download(await png(out, 'image/' + type.toLowerCase()), name + '.' + type.toLowerCase());
       } else {
-        async function add(item, c) {
+        async function add(item, c, palette = slots()) {
           let n = pattern
             .replaceAll('{name}', name)
             .replaceAll('{item}', item)
             .replace(/[^\w -]/g, '_');
           if (!n || files[n + '.png']) n += '_' + Object.keys(files).length;
-          files[n + '.png'] = new Uint8Array(await (await png(c)).arrayBuffer());
+          files[n + '.png'] = indexed
+            ? indexedPNG(c, palette)
+            : new Uint8Array(await (await png(c)).arrayBuffer());
         }
         let base = composite(doc);
         if (type === 'Sprites')
           for (let i = from - 1; i < to; i++)
             await add(s.names?.[i] || String(i + 1), image(base, cell(s, i), +scale));
         if (type === 'Layers')
-          for (let l of doc.layers) await add(l.name, image(canvas(doc.w, doc.h, l.p), undefined, +scale));
+          for (let l of doc.layers)
+            await add(l.name, image(canvas(doc.w, doc.h, l.p), undefined, +scale), doc.palette);
         if (type === 'Variants') {
-          await add('original', image(composite({ ...doc, variant: -1 }), undefined, +scale));
+          await add('original', image(composite({ ...doc, variant: -1 }), undefined, +scale), doc.palette);
           for (let [i, v] of doc.variants.entries())
-            await add(v.name, image(composite({ ...doc, variant: i }), undefined, +scale));
+            await add(v.name, image(composite({ ...doc, variant: i }), undefined, +scale), slots(i));
         }
         if (type === 'Resolutions') for (let k of [1, 2, 3, 4]) await add(k + 'x', image(base, undefined, k));
         files['metadata.json'] = strToU8(
@@ -619,6 +647,7 @@ export function Export() {
           value={type}
           items={[
             'PNG',
+            'PNG (indexed)',
             'PIXA',
             'WebP',
             'JPEG',
@@ -646,7 +675,13 @@ export function Export() {
           <Num label="To" value={to} min={from} max={doc.sheet.rows * doc.sheet.cols} on={U} />
         </div>
       )}
-      {['Sprites', 'Layers', 'Variants', 'PNG', 'JPEG', 'WebP'].includes(type) && (
+      {['Sprites', 'Layers', 'Variants', 'Resolutions'].includes(type) && (
+        <Check label="Indexed PNG files" value={indexed} on={X} />
+      )}
+      {type === 'PNG (indexed)' && (
+        <small>8-bit palette PNG in palette order, for palette-swap shaders. At most 256 colors.</small>
+      )}
+      {['Sprites', 'Layers', 'Variants', 'PNG', 'PNG (indexed)', 'JPEG', 'WebP'].includes(type) && (
         <label>
           Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>

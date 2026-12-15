@@ -8,6 +8,12 @@ Each layer uses its zero-based position. N.rgba is a row-major array of 8-bit R,
 
 Undo history is stored apart from the project as `Projects/<id>.history`, so portable PIXA copies and backups stay lean. It is a ZIP container with stored, uncompressed entries. history.json holds format 1, the project ID, a save time, the number of dropped steps, an `arrays` table of `{ type, length }` entries and the documents: head (the state when saved), undo (oldest first), redo (top of stack last) and snapshots. Each step has a label, a document and an optional selection. Documents use the project.json fields, but each layer's p and mask hold an index into `arrays` instead of pixels. N.z holds array N as a raw DEFLATE stream of little-endian 32-bit RGBA values (`u32`) or selection bytes (`u8`). Steps share unchanged layers, so each array is stored once. A history whose head differs from the opened project still restores, with one extra step back to its head. Unreadable histories are ignored.
 
+## Indexed PNG and palette files
+
+PNG (indexed) export writes color type 3 at 8 bits with PLTE and, when any entry is not opaque, tRNS. Entry i is palette entry i, after the active variation's color map. Duplicate palette colors keep their slots, and pixels use the first. Other composite colors follow in reading order: all fully transparent pixels share one entry, and translucent pixels get their own entries. Rows use filter 0.
+
+Palette files store opaque RGB only. GPL and JASC-PAL use decimal RGB lines, .hex one `rrggbb` per line, the PNG strip one pixel per color in a single row and JSON an array of `#RRGGBB` strings. ASE export writes version 1.0 global RGB entries named by their hex value. ASE import reads RGB and Gray entries and skips CMYK and Lab.
+
 ## Repair
 
 Pixa repairs missing or invalid metadata on open, such as group visibility, guides, variations, roles, layer opacity and duplicate layer IDs, rather than refusing the file.

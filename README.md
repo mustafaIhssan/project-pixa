@@ -117,6 +117,7 @@ Pixa runs locally without an account. Your PC keeps projects and backups in the 
 | --- | --- |
 | `.pixa` | Native layers, masks, guides, sprite definitions, and palette variations |
 | PNG, JPEG, WebP | Raster import and export. PNG also supports live updates. JPEG drops transparency. |
+| Indexed PNG, GPL, PAL, HEX, ASE swatches | 8-bit palette PNG export in palette order. Palette import and export in Palette Studio. |
 | PSD | Basic 8-bit RGB raster layers. Keep the original for advanced Photoshop features. |
 | ASE, ASEPRITE | First-frame RGBA raster import and single-frame export |
 | ZIP, JSON | Batch exports for sprites, layers, scales, and variants with metadata |

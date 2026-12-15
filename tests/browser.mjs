@@ -233,6 +233,52 @@ try {
     .waitFor();
   await p.context().setOffline(false);
   await p.waitForTimeout(3550);
+  // Palette files import as one undo step, and indexed PNG export matches the RGBA export.
+  {
+    await p.locator('nav').getByText('Image', { exact: true }).click();
+    await p.locator('.dropdown button').filter({ hasText: 'Palette Studio' }).first().click();
+    const entries = () => p.locator('.dialog h3 + .row input[type=color]').count(),
+      old = await entries();
+    fs.writeFileSync('.tools/test.gpl', 'GIMP Palette\nName: Test\n#\n255 0 0\tRed\n0 0 255\tBlue\n');
+    await p.locator('.dialog input[type=file]').setInputFiles('.tools/test.gpl');
+    await wait('Imported 2 colors from GIMP palette');
+    assert.equal(await entries(), 2);
+    await p.getByTitle('Palette file format').selectOption('Adobe .ase');
+    let down = p.waitForEvent('download');
+    await click('Export palette');
+    assert.match((await down).suggestedFilename(), /\.ase$/);
+    await esc();
+    await btn('Undo');
+    await p.locator('nav').getByText('Image', { exact: true }).click();
+    await p.locator('.dropdown button').filter({ hasText: 'Palette Studio' }).first().click();
+    assert.equal(await entries(), old, 'palette import undone');
+    await esc();
+    const files = [];
+    for (let type of ['PNG', 'PNG (indexed)']) {
+      await click('Export');
+      await p.locator('.dialog select').first().selectOption(type);
+      down = p.waitForEvent('download');
+      await click('Download');
+      files.push(fs.readFileSync(await (await down).path()));
+    }
+    assert.equal(files[1][25], 3, 'color type 3');
+    const same = await p.evaluate(
+      async (urls) => {
+        const data = await Promise.all(
+          urls.map(async (u) => {
+            const img = await createImageBitmap(await (await fetch(u)).blob()),
+              c = new OffscreenCanvas(img.width, img.height),
+              g = c.getContext('2d');
+            g.drawImage(img, 0, 0);
+            return g.getImageData(0, 0, img.width, img.height).data.join();
+          }),
+        );
+        return data[0] === data[1];
+      },
+      files.map((f) => 'data:image/png;base64,' + f.toString('base64')),
+    );
+    assert.ok(same, 'indexed PNG decodes to the same pixels');
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

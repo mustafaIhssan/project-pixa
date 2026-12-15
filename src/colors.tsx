@@ -10,13 +10,16 @@ import {
   hex,
   hsv,
   nearest,
+  pixels,
   remap,
   retarget,
   rgb,
   shift,
   visible,
 } from './engine';
+import { exportFormats, isImage, paletteFromPixels, readPalette, writePalette } from './palettes';
 import {
+  bitmap,
   commit,
   doc,
   download,
@@ -369,7 +372,8 @@ export function Palette() {
     [s, S] = useState(-5),
     [v, V] = useState(14),
     [locked, L] = useState({}),
-    [reduce, R] = useState(16);
+    [reduce, R] = useState(16),
+    [format, Fm] = useState(exportFormats[0]);
   let items = used(),
     ramp = Array.from({ length: n }, (_, i) => {
       let k = i - Math.floor(n / 2);
@@ -412,6 +416,37 @@ export function Palette() {
       return;
     library({ palettes: { ...lib, [name]: { p, roles: doc.roles } } });
   }
+  // Palette files and images go through change(), so importing is one undo step and
+  // indexed art keeps colors that remain and moves the rest to their nearest entry.
+  async function importPalette(f: File) {
+    let r;
+    try {
+      let b = new Uint8Array(await f.arrayBuffer());
+      r = isImage(b) ? paletteFromPixels(pixels(await bitmap(f))) : readPalette(b, f.name);
+    } catch {
+      return notify('Could not read ' + f.name);
+    }
+    if (!r.colors.length) return notify('No colors found in ' + f.name);
+    change(r.colors, false, '', 'Import palette');
+    notify(
+      'Imported ' +
+        new Set(r.colors).size +
+        ' colors from ' +
+        r.format +
+        (r.skipped ? ' · ' + r.skipped + ' ' + r.reason : ''),
+    );
+  }
+  function exportPalette() {
+    try {
+      let { data, ext } = writePalette(doc.palette, format, doc.master || doc.name);
+      download(
+        new Blob([data]),
+        ((doc.master || doc.name).replace(/[^\w -]/g, '_') || 'palette') + '.' + ext,
+      );
+    } catch (e) {
+      notify(e.message);
+    }
+  }
   let sorted = items.sort((a, b) => b.n - a.n).map((x) => x.c),
     p = sorted.slice(0, reduce);
   return (
@@ -440,16 +475,17 @@ export function Palette() {
         <B on={() => modal('Palette swap')}>Swap</B>
       </div>
       <div className="row">
-        <B on={() => download(new Blob([JSON.stringify(doc.palette)]), 'palette.json')}>Export JSON</B>
+        <Choice title="Palette file format" value={format} items={exportFormats} on={Fm} />
+        <B on={exportPalette}>Export palette</B>
         <label className="file">
           Import palette
           <input
             type="file"
-            onChange={async (e) => {
-              let txt = await e.target.files[0].text(),
-                p = txt.match(/#[0-9a-f]{6}/gi);
-              if (p) change(p.map((v) => v.toUpperCase()));
-              else notify('Expected hex colors');
+            accept=".gpl,.pal,.hex,.ase,.json,.txt,image/*"
+            onChange={(e) => {
+              let f = e.target.files[0];
+              e.target.value = '';
+              if (f) importPalette(f);
             }}
           />
         </label>
