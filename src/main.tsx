@@ -244,6 +244,9 @@ function Context() {
           ) : (
             <Check label="Pixel perfect" value={ui.perfect} on={(perfect) => set({ perfect })} />
           )}
+          {['Pencil', 'Brush'].includes(t) && (
+            <Check label="Shade" value={ui.shade} on={(shade) => set({ shade })} />
+          )}
         </>
       )}
       <B
@@ -481,7 +484,7 @@ function App() {
                   Live preview · Take control
                 </B>
               )}
-              {(sel || ui.mask || ui.isolated != null) && (
+              {(sel || ui.mask || ui.isolated != null || ui.tiles) && (
                 <div className="selection">
                   {sel && (
                     <>
@@ -493,6 +496,7 @@ function App() {
                   {ui.isolated != null && (
                     <B on={() => isolate(null)}>Cell {ui.isolated + 1} · Back to sheet</B>
                   )}
+                  {ui.tiles && <B on={() => set({ tiles: false })}>Tiling · edges wrap · Turn off</B>}
                 </div>
               )}
             </section>

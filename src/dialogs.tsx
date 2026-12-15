@@ -5,6 +5,7 @@ import { box, current } from './engine';
 import { LayerProps } from './layers';
 import { Conflict, Export, Gallery, Geometry, Linked, Mode, NewProject, Sheet } from './projects';
 import { api, commit, doc, fork, library, load, modal, notify, opt, refresh, sel, set, ui } from './session';
+import { Offset, Outline } from './tooldialogs';
 import { B, Check, Choice, Num, Range } from './widgets';
 function Devices() {
   let [pair, P] = useState(null),
@@ -340,6 +341,10 @@ function Content({ t }) {
     case 'Transform':
     case 'Resize':
       return <Geometry />;
+    case 'Offset…':
+      return <Offset />;
+    case 'Outline…':
+      return <Outline />;
     case 'Layer properties':
       return <LayerProps />;
     case 'Devices':

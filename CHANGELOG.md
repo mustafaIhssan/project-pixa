@@ -30,6 +30,7 @@
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Each project keeps its 100 newest backups.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
+- Pixel tools: with View → Tiling on, strokes, shapes and fills wrap across the sheet or isolated cell edges. Image → Offset… shifts layers with wraparound. Shade ink for Pencil and Brush steps colors along palette ramps. Layer → Outline… draws an inside or outside outline.
 
 ### Performance
 

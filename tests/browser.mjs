@@ -233,6 +233,42 @@ try {
     .waitFor();
   await p.context().setOffline(false);
   await p.waitForTimeout(3550);
+  // Pixel tools: Offset and Outline are single undo steps, and tiling wraps strokes.
+  {
+    const menu = async (m, t) => {
+      await p.locator('nav').getByText(m, { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    const art = p.locator('.paper canvas').first(),
+      apply = (n) => p.getByRole('dialog').getByRole('button', { name: n, exact: true }).click(),
+      settled = async () => (await delay(120), paint()),
+      before = await paint();
+    await menu('Image', 'Offset…');
+    await apply('Offset');
+    assert.notEqual(await settled(), before, 'offset');
+    await btn('Undo');
+    assert.equal(await settled(), before, 'offset undo');
+    await menu('Layer', 'Outline…');
+    await apply('Outline');
+    assert.notEqual(await settled(), before, 'outline');
+    await btn('Undo');
+    assert.equal(await settled(), before, 'outline undo');
+    await p.keyboard.press('b');
+    await menu('View', 'Tiling');
+    const r = await art.boundingBox(),
+      edge = () => art.evaluate((c) => c.getContext('2d').getImageData(0, 0, 3, c.height).data.join()),
+      left = await edge(),
+      y = r.y + r.height / 2;
+    await p.mouse.move(r.x + r.width - 2, y);
+    await p.mouse.down();
+    await p.mouse.move(r.x + r.width + (3.5 * r.width) / 96, y, { steps: 4 });
+    await p.mouse.up();
+    await delay(120);
+    assert.notEqual(await edge(), left, 'stroke wraps to the left edge');
+    await btn('Undo');
+    assert.equal(await settled(), before, 'wrapped stroke undo');
+    await menu('View', 'Tiling');
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;
