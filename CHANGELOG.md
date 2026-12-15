@@ -27,7 +27,14 @@
 
 ### Added
 
-- Animation foundation: projects hold several named animations of frames with their own durations, direction, loop and pivots. Frames can share linked cels, and Layer properties → Same in every frame keeps one cel throughout each animation. Adding, duplicating, deleting, merging and flattening layers work frame by frame. View → Next frame and Previous frame step through frames until the timeline arrives.
+- Animation timeline: a collapsible panel under the canvas in Studio and a strip along the bottom in Canvas mode that a swipe up expands. Rows of frame thumbnails with durations, multi-select, drag to reorder, move between rows or Alt-copy, Ctrl+C/V while focused, inline rename and a row menu for duplicate, Mirror animation, delete, direction, loop and pivot. Buttons add, delete, link and unlink frames and set Same in every frame. Window → Timeline shows or hides it.
+- Play on canvas with Enter or ▶, following frame durations, direction and loop. Drawing or any edit pauses it, and playback adds no undo steps or saves per frame.
+- Frame stepping with `,` and `.`, Alt+`,` and Alt+`.` for the first and last frame, Alt+↑ and Alt+↓ for animations, arrow keys in the timeline and a two-finger swipe in Canvas mode. All are rebindable.
+- Onion skinning with O: frames before in red and after in blue, 1 to 5 each side, adjustable opacity and an option to wrap a looping animation. It is drawn under the artwork and never exported.
+- The Preview window is now a player with play and pause, an animation choice, direction, loop, 1–8× zoom, background choice, and a frame strip whose durations can be typed or dragged, with an FPS field for the selected frames.
+- Used Colors counts all frames, This animation or This frame.
+
+- Animation foundation: projects hold several named animations of frames with their own durations, direction, loop and pivots. Frames can share linked cels, and Layer properties → Same in every frame keeps one cel throughout each animation. Adding, duplicating, deleting, merging and flattening layers work frame by frame.
 - PIXA version 2 stores frames and each unique cel once. Version 1 projects open as one animation with one frame. Undo history keeps frames.
 - Image → Convert sheet to animation turns each sprite sheet row into an animation and each cell into a frame. Image → Convert animation to sheet does the reverse.
 - Export → Sprite sheet writes a PNG with one row per animation and one column per frame, plus TexturePacker JSON with frame durations and Aseprite-style frame tags. A linked PNG of a project with several frames writes the whole sheet.

@@ -3,6 +3,7 @@ import { groups, menus, offered, run, shortcuts } from './actions';
 import { Picker, Swatches } from './colors';
 import { Dialog } from './dialogs';
 import { Layers } from './layers';
+import { Player, togglePlay } from './player';
 import { place, WindowMemory } from './placement';
 import { References } from './references';
 import {
@@ -23,6 +24,7 @@ import {
 } from './session';
 import { Stage, fit, isolate, redraw } from './stage';
 import { symmetry, SymmetryControls } from './symmetryguide';
+import { Strip, Timeline, timelineShown } from './timeline';
 import './style.css';
 import { B, Check, Float, I, Num } from './widgets';
 function Mode() {
@@ -92,46 +94,7 @@ function Header() {
 function Floats() {
   return (
     <>
-      {ui.mini && (
-        <Float title="Preview" resizable {...place('Preview')} close={() => set({ mini: false })}>
-          <div className="viewer" style={{ background: ui.miniBg || '#202026' }}>
-            <div
-              style={{
-                position: 'relative',
-                width: doc.w * (ui.mag || 1) * (ui.tiles ? 3 : 1),
-                height: doc.h * (ui.mag || 1) * (ui.tiles ? 3 : 1),
-                backgroundImage: ui.tiles
-                  ? 'url(' + document.querySelector<HTMLCanvasElement>('.paper canvas')?.toDataURL() + ')'
-                  : '',
-                backgroundSize: doc.w * (ui.mag || 1) + 'px auto',
-                imageRendering: 'pixelated',
-              }}
-            >
-              <canvas
-                id="mini"
-                width={doc.w}
-                height={doc.h}
-                style={{
-                  transform: ui.mirror ? 'scaleX(-1)' : '',
-                  filter: ui.gray ? 'grayscale(1)' : '',
-                  width: doc.w * (ui.mag || 1),
-                }}
-              />
-            </div>
-          </div>
-          <div className="row">
-            <Num min={1} max={16} value={ui.mag || 1} on={(mag) => set({ mag })} />
-            <B n="Mirror" active={ui.mirror} on={() => set({ mirror: !ui.mirror })} />
-            <B n="Grid" tip="Tiling" active={ui.tiles} on={() => set({ tiles: !ui.tiles })} />
-            <B n="Eye" tip="Grayscale" active={ui.gray} on={() => set({ gray: !ui.gray })} />
-            <input
-              type="color"
-              value={ui.miniBg || '#202026'}
-              onChange={(e) => set({ miniBg: e.target.value })}
-            />
-          </div>
-        </Float>
-      )}
+      {ui.mini && <Player />}
       <References />
       {ui.radial && (
         <div className="cover" onClick={() => set({ radial: null })}>
@@ -334,8 +297,12 @@ function Touch() {
           <B key={t} n={t} active={ui.tool === t} on={() => run(t)} onDoubleClick={() => modal('Tools')} />
         ))}
         <B n="Layers" on={() => run('Layers')} />
+        {timelineShown() && (
+          <B n={ui.playing ? 'Pause' : 'Play'} tip={ui.playing ? 'Pause' : 'Play'} on={togglePlay} />
+        )}
         <button className="round" style={{ backgroundColor: ui.fg }} onClick={() => run('Used Colors')} />
       </header>
+      <Strip />
       <div className="sliders" style={ui.opts.left ? { right: 10 } : { left: 10 }}>
         <B n={ui.tool} on={() => modal('Tools')} />
         {['size', 'opacity'].map((k) => (
@@ -388,7 +355,13 @@ function App() {
     o = ui.opts;
   return (
     <main
-      className={o.theme + ' ' + (o.compact ? 'dense' : '')}
+      className={
+        o.theme +
+        ' ' +
+        (o.compact ? 'dense' : '') +
+        (doc && ui.mode === 'Canvas' && !ui.hide && timelineShown() ? ' stripped' : '') +
+        (doc && studio && timelineShown() ? ' timelined' : '')
+      }
       style={
         {
           '--accent': o.accent,
@@ -415,6 +388,7 @@ function App() {
             <section className="center">
               {studio && <Tabs />}
               <Stage />
+              {studio && <Timeline />}
               {ui.hide && <B n="Fit" cls="restore" tip="Restore panels" on={() => run('Hide panels')} />}
               {ui.conflict && (
                 <B cls="banner" on={() => modal('PNG conflict')}>

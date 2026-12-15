@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { colorsIn, mapCels, SCOPES, type Scope } from './animation';
+import { at, celId, celOf, colorsIn, framesIn, frameTotal, mapCels, SCOPES, type Scope } from './animation';
 import {
   channels,
   clamp,
@@ -44,11 +44,35 @@ const inScope = (d, l, scope) =>
       : scope === 'Selected layers'
         ? [...(ui.multi || []), d.active].includes(l.id)
         : true;
-export function used(d = doc, scope = ui.scope) {
-  return counts(
-    d.layers.filter((l) => inScope(d, l, scope)),
-    scope === 'Selection' ? sel : null,
-  );
+/** Which frames Used Colors counts: This frame, This animation or All frames. */
+export const colorFrames = (): Scope => ui.colorFrames || 'All frames';
+/**
+ * The pixel arrays Used Colors counts: the layers in scope as shown (including a preview
+ * in progress) and, beyond this frame, each other cel in the frame scope once.
+ */
+function sources(d, scope, frames: Scope) {
+  const shown = d.layers.filter((l) => inScope(d, l, scope));
+  if (frames === 'This frame' || !d.animations || frameTotal(d) < 2) return shown;
+  const cur = at(d),
+    here = d.animations[cur.a].frames[cur.f],
+    seen = new Set(shown.map((l) => celId(here, l.id))),
+    out = shown.map((l) => ({ p: l.p }));
+  for (const { a, f } of framesIn(d, frames)) {
+    if (a === cur.a && f === cur.f) continue;
+    const fr = d.animations[a].frames[f];
+    for (const l of shown) {
+      const id = celId(fr, l.id),
+        c = celOf(d, id);
+      if (c && !seen.has(id)) {
+        seen.add(id);
+        out.push({ p: c.p });
+      }
+    }
+  }
+  return out;
+}
+export function used(d = doc, scope = ui.scope, frames = colorFrames()) {
+  return counts(sources(d, scope, frames) as any, scope === 'Selection' ? sel : null);
 }
 function choose(c: string, multi = false) {
   set({
@@ -142,17 +166,17 @@ export function Swatches({ quick = false }) {
     timer = useRef(null);
   useEffect(() => {
     let live = true,
-      layers = doc.layers.filter((l) => inScope(doc, l, ui.scope)),
+      layers = sources(doc, ui.scope, colorFrames()) as any[],
       s = ui.scope === 'Selection' ? sel : null;
     if (doc.w * doc.h * layers.length < 180000) update(counts(layers, s));
     else
-      work({ layers, sel: s }).then((a) => {
+      work({ layers: layers.map((l) => ({ p: l.p })), sel: s }).then((a) => {
         if (live) update(a);
       });
     return () => {
       live = false;
     };
-  }, [doc, sel, ui.scope]);
+  }, [doc, sel, ui.scope, ui.colorFrames]);
   if (quick && list.length === 0) list = doc.palette.map((c) => ({ c, n: 0 }));
   let total = list.reduce((a, x) => a + x.n, 0),
     colors =
@@ -451,6 +475,14 @@ export function Palette() {
     <>
       <div className="row">
         <Choice items={scopes} value={ui.scope} on={(scope) => set({ scope })} />
+        {frameTotal(doc) > 1 && (
+          <Choice
+            title="Frames"
+            items={SCOPES}
+            value={colorFrames()}
+            on={(colorFrames) => set({ colorFrames })}
+          />
+        )}
         <Choice
           items={['Frequency', 'Hue', 'Brightness', 'First']}
           value={ui.sort}
@@ -621,7 +653,7 @@ export function Swap() {
         doc.variants[doc.variant] || { name: 'Variation ' + (doc.variants.length + 1), map: {} },
     ),
     [roles, R] = useState(doc.roles);
-  const colors = used(base, 'Document').map((v) => v.c),
+  const colors = used(base, 'Document', 'All frames').map((v) => v.c),
     map = variant.map;
   useEffect(() => {
     ui.newVariation = null;

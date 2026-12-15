@@ -484,12 +484,13 @@ try {
     await wait('48 × 96 px');
     await wait('2 frames in 1 animation');
     const first = await paint();
-    await menu('View', 'Next frame');
-    await wait('Row 1 · frame 2 of 2');
+    const where = (t) => p.locator('.timeline .where').filter({ hasText: t }).waitFor();
+    await menu('Animation', 'Next frame');
+    await where('2/2');
     const second = await paint();
     assert.notEqual(second, first, 'the second frame shows the second cell');
-    await menu('View', 'Previous frame');
-    await wait('Row 1 · frame 1 of 2');
+    await p.keyboard.press(',');
+    await where('1/2');
     assert.equal(await paint(), first, 'back on the first frame');
     await p.locator('nav').getByText('Image', { exact: true }).click();
     assert.equal(
@@ -545,6 +546,7 @@ try {
       await p.locator('nav').getByText(m, { exact: true }).click();
       await p.locator('.dropdown button').filter({ hasText: t }).first().click();
     };
+    const before = await paint();
     // A dot in each half, so neither cell is empty.
     const r = await p.locator('.paper canvas').first().boundingBox();
     for (const x of [0.2, 0.7]) await p.mouse.click(r.x + r.width * x, r.y + r.height * 0.5);
@@ -604,6 +606,143 @@ try {
     console.log(
       decoded ? 'GIF decoded by the browser' : 'ImageDecoder unavailable, GIF checked by structure',
     );
+    // Undo the conversion, the layout and the dots, so later checks start from one frame.
+    for (let k = 0; k < 6 && (await paint()) !== before; k++) {
+      await btn('Undo');
+      await delay(120);
+    }
+    assert.equal(await paint(), before, 'GIF setup undone');
+  }
+  // Animation: New frame, drawing on frame 2, stepping with , and . and the timeline thumbnails.
+  // Enter plays on the canvas and pressing the stage pauses. O shows onion skins without
+  // touching the artwork, and the Preview player edits durations in undoable steps.
+  {
+    const menu = async (m, t) => {
+      await p.locator('nav').getByText(m, { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    const where = (t) => p.locator('.timeline .where').filter({ hasText: t }).waitFor(),
+      settled = async () => (await delay(120), paint());
+    await p.keyboard.press('Shift+S');
+    await p.locator('.symmetry line').first().waitFor({ state: 'detached' });
+    await p.keyboard.press('b');
+    assert.equal(await p.locator('.timeline').count(), 0, 'no timeline for a single frame');
+    const one = await paint();
+    await menu('Animation', 'New frame');
+    await where('2/2');
+    assert.equal(await p.locator('.timeline .cel').count(), 2, 'two thumbnails');
+    const art = p.locator('.paper canvas').first(),
+      r = await art.boundingBox();
+    await p.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.5);
+    await p.mouse.down();
+    await p.mouse.move(r.x + r.width * 0.7, r.y + r.height * 0.6, { steps: 4 });
+    await p.mouse.up();
+    const two = await settled();
+    assert.notEqual(two, one, 'drawn on frame 2');
+    await p.keyboard.press(',');
+    await where('1/2');
+    assert.equal(await settled(), one, 'frame 1 is unchanged');
+    await p.keyboard.press('.');
+    await where('2/2');
+    assert.equal(await settled(), two, 'frame 2 has the stroke');
+    // Moving between frames is not an undo step: Undo removes the stroke.
+    await btn('Undo');
+    assert.equal(await settled(), one, 'undo removes the stroke, not the step');
+    await btn('Redo');
+    assert.equal(await settled(), two);
+    // Enter plays the animation once the canvas has focus: the canvas changes over time.
+    // Pressing the stage pauses.
+    const stage = await p.locator('.stage').boundingBox();
+    await p.mouse.click(stage.x + 12, stage.y + 12);
+    await p.keyboard.press('Enter');
+    await p.getByRole('button', { name: 'Pause (Enter)' }).waitFor();
+    const seen = new Set();
+    for (let i = 0; i < 12; i++) {
+      seen.add(await paint());
+      await delay(40);
+    }
+    assert.ok(seen.has(one) && seen.has(two), 'playback shows both frames');
+    await p.mouse.move(stage.x + 12, stage.y + 12);
+    await p.mouse.down();
+    await p.mouse.up();
+    await p.getByRole('button', { name: 'Play (Enter)' }).waitFor();
+    const paused = await paint();
+    await delay(300);
+    assert.equal(await paint(), paused, 'paused');
+    // Onion skin: frame 1 shows frame 2 ghosted in blue on a separate canvas.
+    await p.keyboard.press('Alt+,');
+    await where('1/2');
+    const ghost = p.locator('.paper canvas.onion'),
+      ghostPixels = () =>
+        ghost.evaluate((c) => {
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+          return n;
+        });
+    assert.equal(await ghostPixels(), 0);
+    await p.keyboard.press('o');
+    await delay(150);
+    assert.ok((await ghostPixels()) > 0, 'onion skin drawn');
+    assert.equal(await paint(), one, 'onion skin is not artwork');
+    await p.keyboard.press('o');
+    await delay(150);
+    assert.equal(await ghostPixels(), 0, 'onion skin off');
+    // Dragging the first frame past the second reorders them in one undo step.
+    const order = () => p.locator('.timeline .cel img').evaluateAll((l) => l.map((i) => i.src)),
+      before = await order(),
+      [c0, c1] = await Promise.all([0, 1].map((i) => p.locator('.timeline .cel').nth(i).boundingBox()));
+    await p.mouse.move(c0.x + c0.width / 2, c0.y + c0.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(c1.x + c1.width * 0.8, c1.y + c1.height / 2, { steps: 5 });
+    await p.mouse.up();
+    await where('2/2');
+    assert.deepEqual(await order(), before.slice().reverse(), 'frames reordered');
+    assert.equal(await settled(), one, 'the shown frame moved with it');
+    await btn('Undo');
+    for (let i = 0; i < 40 && (await order())[0] !== before[0]; i++) await delay(50);
+    assert.deepEqual(await order(), before, 'reorder undone');
+    // Preview player: a typed duration is one undo step.
+    await btn('Preview');
+    const duration = p.locator('.pstrip input').first(),
+      shown = () => p.locator('.timeline .cel small').first().textContent();
+    await duration.fill('250');
+    await duration.press('Enter');
+    await p.locator('.timeline .cel small').filter({ hasText: '250' }).waitFor();
+    await btn('Undo');
+    for (let i = 0; i < 40 && (await shown()) !== '100'; i++) await delay(50);
+    assert.equal(await shown(), '100', 'duration edit undone');
+    for (let i = 0; i < 40 && (await duration.inputValue()) !== '100'; i++) await delay(50);
+    assert.equal(await duration.inputValue(), '100', 'the player shows the restored duration');
+    await btn('Preview');
+    // Canvas mode shows the timeline as a strip along the bottom.
+    await click('Canvas');
+    await p.setViewportSize({ width: 1024, height: 768 });
+    await p.locator('.tstrip').waitFor();
+    assert.equal(await p.locator('.tstrip .cel').count(), 2, 'strip thumbnails');
+    await shot('ipad-timeline');
+    // A quick two-finger swipe to the left shows the next frame and leaves the view as it was.
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    const view = await p.locator('.paper').boundingBox(),
+      strip = () => p.locator('.tstrip .where').textContent();
+    assert.equal(await strip(), '1/2');
+    await touch('touchStart', [
+      { x: 560, y: 360, id: 1 },
+      { x: 560, y: 420, id: 2 },
+    ]);
+    for (let i = 1; i <= 4; i++)
+      await touch('touchMove', [
+        { x: 560 - i * 40, y: 360, id: 1 },
+        { x: 560 - i * 40, y: 420, id: 2 },
+      ]);
+    await touch('touchEnd', []);
+    await p.locator('.tstrip .where').filter({ hasText: '2/2' }).waitFor();
+    assert.deepEqual(await p.locator('.paper').boundingBox(), view, 'the swipe does not pan');
+    assert.equal(await settled(), two, 'swiped to frame 2');
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await click('Studio');
+    await p.setViewportSize({ width: 1350, height: 820 });
+    await shot('timeline');
   }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');

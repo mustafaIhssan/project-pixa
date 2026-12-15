@@ -120,6 +120,8 @@ export function active(id: string) {
   if (settled) committed = doc;
   set({ mask: false, multi: [] });
 }
+// Set while playback has moved the frame without saving the position yet.
+let movedQuietly = false;
 /**
  * Shows frame f of animation a. Moving between frames is not an undo step: like choosing
  * a layer it replaces the document without touching the undo stacks. With persist (the
@@ -130,16 +132,19 @@ export function goFrame(a: number, f: number, persist = true) {
   if (!doc) return;
   const base = committed || doc,
     next = showFrame(base, a, f);
-  if (next === base && doc === committed) return;
+  if (next === base && doc === committed && !(persist && movedQuietly)) return;
   doc = committed = next;
   if (ui.mask && !current(doc).mask) ui.mask = false;
   ui.hover = null;
   ui.previewImage = null;
-  if (!persist) {
+  // A viewing device scrubs its last saved copy locally and never saves the position.
+  if (!persist || ui.viewer) {
+    movedQuietly = !ui.viewer && (movedQuietly || next !== base);
     redraw();
     render();
     return;
   }
+  movedQuietly = false;
   revision++;
   ui.dirty = true;
   ui.status = ui.online ? 'Saving…' : 'Offline draft';
@@ -198,6 +203,7 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
     preview(committed);
     return;
   }
+  for (const f of hooks.edit) f();
   // Edited layer arrays go back into the current frame's cels (see animation.ts).
   next = syncFrame(next);
   const now = Date.now();
@@ -222,6 +228,7 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
 }
 export function undo(redo = false) {
   if (!editable()) return;
+  for (const f of hooks.edit) f();
   const a = redo ? redoStack : undoStack,
     b = redo ? undoStack : redoStack,
     x = a.pop();
@@ -457,7 +464,12 @@ let socket: WebSocket,
 // The private editing session, needed by workspace modules that write to the host.
 export const sessionId = () => session;
 // Workspace modules follow the open document, for example to restore its reference images.
-export const hooks = { open: [] as ((id: string) => void)[], trash: [] as ((id: string) => void)[] };
+// Edits and undo first run hooks.edit, which pauses playback.
+export const hooks = {
+  open: [] as ((id: string) => void)[],
+  trash: [] as ((id: string) => void)[],
+  edit: [] as (() => void)[],
+};
 function send(data: any) {
   if (socket?.readyState === 1) socket.send(JSON.stringify(data));
 }
