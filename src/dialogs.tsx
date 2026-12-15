@@ -3,6 +3,7 @@ import { close, menus, run, shortcuts, tools } from './actions';
 import { Palette, Replace, Swap, Values } from './colors';
 import { box, current } from './engine';
 import { LayerProps } from './layers';
+import { SelectDialog } from './selectdialogs';
 import { Conflict, Export, Gallery, Geometry, Linked, Mode, NewProject, Sheet } from './projects';
 import { api, commit, doc, fork, library, load, modal, notify, opt, refresh, sel, set, ui } from './session';
 import { B, Check, Choice, Num, Range } from './widgets';
@@ -342,6 +343,13 @@ function Content({ t }) {
       return <Geometry />;
     case 'Layer properties':
       return <LayerProps />;
+    case 'Grow selection':
+    case 'Shrink selection':
+    case 'Border selection':
+    case 'Transform selection':
+    case 'Save selection':
+    case 'Load selection':
+      return <SelectDialog t={t} />;
     case 'Devices':
       return <Devices />;
     case 'Brush settings':

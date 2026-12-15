@@ -30,6 +30,7 @@
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Each project keeps its 100 newest backups.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
+- Select menu operations: grow, shrink and border by 1 to 64 pixels with a square or diamond shape, smooth, select layer pixels (also Ctrl-click a layer thumbnail), numeric scaling of the outline, and named selections saved in the project. Arrow keys move the selection outline while a selection tool is active. Select all, Deselect, Invert and the new commands are undo steps.
 
 ### Performance
 

@@ -19,6 +19,7 @@ import {
   undo,
   undoStack,
 } from './session';
+import { layerSelection } from './selectdialogs';
 import { B, Check, Choice, I } from './widgets';
 export function duplicate() {
   let l = current(doc);
@@ -68,7 +69,7 @@ function group() {
       ),
     });
 }
-function Thumb({ p }) {
+function Thumb({ p, on = undefined }) {
   let ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const c = ref.current;
@@ -76,7 +77,7 @@ function Thumb({ p }) {
     c.height = doc.h;
     c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.buffer), doc.w, doc.h), 0, 0);
   }, [p]);
-  return <canvas className="checker" ref={ref} />;
+  return <canvas className="checker" ref={ref} onClick={on} />;
 }
 function reorder(id, j) {
   let a = doc.layers.slice(),
@@ -207,7 +208,24 @@ export function Layers() {
                         patchLayer({ visible: !item.visible }, 'Visibility', item.id);
                       }}
                     />
-                    <Thumb p={item.p} />
+                    <Thumb
+                      p={item.p}
+                      on={(e) => {
+                        // Ctrl-click selects the layer's pixels. Shift adds, Alt subtracts, both intersect.
+                        if (!(e.ctrlKey || e.metaKey)) return;
+                        e.stopPropagation();
+                        layerSelection(
+                          item,
+                          e.shiftKey && e.altKey
+                            ? 'Intersect'
+                            : e.shiftKey
+                              ? 'Add'
+                              : e.altKey
+                                ? 'Subtract'
+                                : 'Replace',
+                        );
+                      }}
+                    />
                     {item.mask && (
                       <button
                         className={'mask ' + (ui.mask && l === item ? 'active' : '')}

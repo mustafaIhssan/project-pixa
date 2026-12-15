@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { type Saved, validSaved } from './selection.ts';
 export type Layer = {
   id: string;
   name: string;
@@ -44,6 +45,7 @@ export type Doc = {
   folder: string;
   hidden: string[];
   master?: string;
+  selections?: Saved[];
 };
 export const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -376,6 +378,11 @@ export function unpack(bytes: Uint8Array): Doc {
   const { w, h } = blank('Check', d.sheet);
   if (w !== d.w || h !== d.h) throw Error('Invalid sheet');
   normalize(d);
+  // Saved selections are optional. Entries whose runs do not cover the canvas are dropped.
+  if (d.selections !== undefined) {
+    d.selections = validSaved(d.selections, w * h);
+    if (!d.selections.length) delete d.selections;
+  }
   let palette = d.palette.map(col);
   for (let [i, l] of d.layers.entries()) {
     if (files[i + '.idx'])

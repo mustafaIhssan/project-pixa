@@ -2,6 +2,8 @@
 
 PIXA is a ZIP container. project.json stores the version in format, a stable ID, dimensions, active layer, layer metadata in bottom-to-top order, palette, roles, maps, grid geometry, folder, guides and group visibility. The project filename on disk is its ID. Opening a portable file via import assigns a new ID.
 
+The optional `selections` array holds named saved selections as `{ name, rle }`. rle lists run lengths of alternating unselected and selected pixels in row-major order, starting with unselected, so a selection starting at the first pixel begins with 0. The runs must total width × height. Entries that do not are dropped on open, and files without the field remain valid. Resizing or cropping resamples saved selections with the pixels.
+
 Each layer uses its zero-based position. N.rgba is a row-major array of 8-bit R, G, B, A values. For indexed files N.idx uses little-endian 32-bit values with the palette index in the bottom 24 bits and alpha in the high byte. Fully transparent pixels have zero alpha. Optional N.mask holds RGBA mask bytes with visibility in alpha. The in-memory editing path expands indices and restricts brush output to palette colors.
 
 ## History sidecar version 1

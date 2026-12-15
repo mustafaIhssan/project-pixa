@@ -15,7 +15,6 @@ import {
   render,
   save,
   sel,
-  select,
   set,
   start,
   take,
@@ -486,7 +485,7 @@ function App() {
                   {sel && (
                     <>
                       <B on={() => run('Transform')}>Transform</B>
-                      <B on={() => select()}>Deselect</B>
+                      <B on={() => run('Deselect')}>Deselect</B>
                     </>
                   )}
                   {ui.mask && <B on={() => set({ mask: false })}>Exit mask</B>}

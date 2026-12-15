@@ -233,6 +233,43 @@ try {
     .waitFor();
   await p.context().setOffline(false);
   await p.waitForTimeout(3550);
+  // Selection operations: shrink, nudge the outline with arrows, undo, and saved selections.
+  {
+    const selected = (x, y) =>
+      p
+        .locator('.paper canvas')
+        .nth(1)
+        .evaluate((c, [x, y]) => c.getContext('2d').getImageData(x, y, 1, 1).data[3] > 0, [x, y]);
+    const selectMenu = async (t) => {
+      await p.locator('nav').getByText('Select', { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    await p.keyboard.press('m');
+    await p.keyboard.press('Control+a');
+    await selectMenu('Shrink selection');
+    await p.getByLabel('Pixels').fill('2');
+    await click('Apply');
+    await delay(100);
+    assert.equal(await selected(1, 50), false, 'shrunk');
+    assert.equal(await selected(90, 50), true);
+    await p.keyboard.press('Shift+ArrowLeft');
+    await delay(100);
+    assert.equal(await selected(1, 50), true, 'outline moved');
+    assert.equal(await selected(90, 50), false);
+    await btn('Undo');
+    await delay(100);
+    assert.equal(await selected(90, 50), true, 'move undone');
+    await selectMenu('Save selection');
+    await click('Save');
+    await p.keyboard.press('Control+d');
+    await delay(100);
+    assert.equal(await selected(50, 50), false, 'deselected');
+    await selectMenu('Load selection');
+    await btn('Load');
+    await delay(100);
+    assert.equal(await selected(50, 50), true, 'saved selection loaded');
+    assert.equal(await selected(1, 50), false);
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;
