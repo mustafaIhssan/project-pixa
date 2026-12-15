@@ -1,7 +1,7 @@
 // Sprite sheet export: one row per animation and one column per frame, plus TexturePacker
 // JSON Hash data with Aseprite-style frame tags. Pure: compositing is passed in, so the
 // browser can use composite() and tests or the command line flatten().
-import { celId, framePivot, showFrame, type Direction } from './animation.ts';
+import { celId, framePivot, showFrame, syncFrame, type Direction } from './animation.ts';
 import type { Doc } from './engine.ts';
 
 export const TAG_DIRECTIONS: Record<Direction, 'forward' | 'reverse' | 'pingpong'> = {
@@ -20,6 +20,7 @@ export function spriteSheet(
   compose: (frame: Doc) => Uint32Array,
   { name = d.name, scale = 1 }: { name?: string; scale?: number } = {},
 ) {
+  d = syncFrame(d);
   const anims = d.animations!,
     k = Math.max(1, Math.floor(scale)),
     cw = d.w * k,
