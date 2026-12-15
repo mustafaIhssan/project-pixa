@@ -533,7 +533,8 @@ export function Export() {
     [from, F] = useState(1),
     [to, U] = useState(doc.sheet.rows * doc.sheet.cols),
     [indexed, X] = useState(false),
-    [busy, A] = useState(false);
+    [busy, A] = useState(false),
+    [pack, K] = useState({ preset: 'JSON Hash', padding: 1, extrude: false, pot: false, dropEmpty: true });
   // Indexed PNGs keep doc.palette slots, recolored by the active variation, so palette-swap
   // shaders see the same indices. Other colors are appended while there is room.
   const slots = (variant = doc.variant) => {
@@ -586,7 +587,25 @@ export function Export() {
         );
       } else if (type === 'PNG (indexed)')
         download(new Blob([indexedPNG(image(composite(doc), undefined, +scale))]), name + '.png');
-      else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
+      else if (type === 'Atlas') {
+        let { atlas, encodePng } = await import('./atlas'),
+          a = atlas(pixels(composite(doc)), doc.w, s, name, {
+            format: pack.preset === 'JSON Array' ? 'array' : 'hash',
+            padding: pack.padding,
+            extrude: pack.extrude ? 1 : 0,
+            pot: pack.pot,
+            dropEmpty: pack.dropEmpty,
+            scale: +scale,
+          });
+        let zip = zipSync(
+          {
+            [name + '.png']: encodePng(a.pixels, a.w, a.h),
+            [name + '.json']: strToU8(JSON.stringify(a.data, null, 2)),
+          },
+          { level: 0 },
+        );
+        download(new Blob([zip as any]), name + '_atlas.zip');
+      } else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
         let out = image(composite(doc), undefined, +scale);
         if (type === 'JPEG') {
           // JPEG has no transparency: flatten onto white instead of black.
@@ -657,6 +676,7 @@ export function Export() {
             'Layers',
             'Variants',
             'Resolutions',
+            'Atlas',
             'Palette texture',
             'Metadata',
           ]}
@@ -681,7 +701,26 @@ export function Export() {
       {type === 'PNG (indexed)' && (
         <small>8-bit palette PNG in palette order, for palette-swap shaders. At most 256 colors.</small>
       )}
-      {['Sprites', 'Layers', 'Variants', 'PNG', 'PNG (indexed)', 'JPEG', 'WebP'].includes(type) && (
+      {type === 'Atlas' && (
+        <>
+          <div className="row">
+            <Choice
+              title="Atlas data"
+              value={pack.preset}
+              items={['JSON Hash', 'JSON Array']}
+              on={(preset) => K({ ...pack, preset })}
+            />
+            <Num label="Padding" max={64} value={pack.padding} on={(padding) => K({ ...pack, padding })} />
+          </div>
+          <div className="row">
+            <Check label="Extrude 1 px" value={pack.extrude} on={(extrude) => K({ ...pack, extrude })} />
+            <Check label="Power of two" value={pack.pot} on={(pot) => K({ ...pack, pot })} />
+            <Check label="Skip empty" value={pack.dropEmpty} on={(dropEmpty) => K({ ...pack, dropEmpty })} />
+          </div>
+          <small>Trims and packs sprites up to 4096 × 4096. ZIP with PNG and TexturePacker JSON.</small>
+        </>
+      )}
+      {['Sprites', 'Layers', 'Variants', 'PNG', 'PNG (indexed)', 'JPEG', 'WebP', 'Atlas'].includes(type) && (
         <label>
           Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>
