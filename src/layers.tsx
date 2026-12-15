@@ -3,16 +3,17 @@ import { composite, current, layer, pixels, uid, visible } from './engine';
 import {
   active,
   api,
+  clearSteps,
   commit,
   doc,
   insert,
   modal,
   notify,
   patchLayer,
-  render,
-  save,
+  redoStack,
   sel,
   set,
+  snapshot,
   snapshots,
   ui,
   undo,
@@ -259,18 +260,23 @@ export function Layers() {
               </B>
             ))}
           </div>
+          {ui.historyDropped > 0 && (
+            <small>
+              {ui.historyDropped} older {ui.historyDropped === 1 ? 'step is' : 'steps are'} too large to keep
+              after closing
+            </small>
+          )}
           <div className="row">
             <B
               on={() => {
                 let label = prompt('Snapshot name');
-                if (label) {
-                  snapshots.push({ d: doc, s: sel, label });
-                  save(true, true);
-                  render();
-                }
+                if (label) snapshot(label);
               }}
             >
               Snapshot
+            </B>
+            <B disabled={!undoStack.length && !redoStack.length} on={clearSteps}>
+              Clear steps
             </B>
             <B
               on={async () => {

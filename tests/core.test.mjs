@@ -28,6 +28,7 @@ import {
 } from '../src/engine.ts';
 import { strToU8, zipSync } from 'fflate';
 import { encode, decode } from '../src/formats.ts';
+import { encodeHistory } from '../src/history.ts';
 test('sheet dimensions and bounds', () => {
   const d = blank('Tiny', { ...single(8, 8), cols: 10 });
   assert.equal(d.w, 80);
@@ -262,13 +263,22 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
     assert.equal((await post(png + '&rev=' + hash, other, buf)).status, 409);
     assert.equal(fs.readFileSync(path.join(dir, 'Exports', 'asset.png'), 'utf8'), 'external');
     assert.equal((await post('png?dir=0&name=../asset.png', other, buf)).status, 400);
+    // Undo history is written only by the editing session and travels with its project.
+    const history = encodeHistory({ head: d, undo: [], redo: [], snapshots: [], time: 1 });
+    assert.equal((await fetch(base + 'history?id=' + id)).status, 204);
+    assert.equal((await post('history?x=1', s, history)).status, 423);
+    assert.equal((await post('history?x=1', other, new Uint8Array(8))).status, 400);
+    assert.equal((await post('history?x=1', other, history)).status, 200);
+    let stored = new Uint8Array(await (await fetch(base + 'history?id=' + id)).arrayBuffer());
+    assert.deepEqual(stored, history);
     // Trash refuses projects that are open and moves closed ones aside.
     assert.equal((await post('trash?x=1', other)).status, 423);
     b.send({ id, leave: true });
     await a.wait('owner');
     assert.equal((await post('trash?x=1', other)).status, 200);
     assert(!fs.existsSync(path.join(dir, 'Projects', id + '.pixa')));
-    assert.equal(fs.readdirSync(path.join(dir, 'Trash')).length, 2);
+    assert.equal(fs.readdirSync(path.join(dir, 'Trash')).length, 3);
+    assert.equal((await fetch(base + 'history?id=' + id)).status, 204);
     assert.equal(
       (await fetch(base + 'info', { headers: { origin: 'http://unrelated.invalid' } })).status,
       403,

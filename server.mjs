@@ -229,11 +229,20 @@ async function handler(req, res) {
           .map((n) => n.slice(25, -5))
           .reverse(),
       );
+    // Undo history lives beside the project so a portable PIXA copy stays lean.
+    const history = join('Projects', id + '.history');
+    if (!post && route === '/api/history') {
+      if (!fs.existsSync(history)) {
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return send(fs.readFileSync(history), 200, 'application/octet-stream');
+    }
     if (post && route === '/api/trash') {
       // Projects move to Trash instead of being deleted, and only while nobody edits them.
       if (owners.has(id)) return send('Close this project on every device first', 423);
       const stamp = Date.now();
-      for (const ext of ['.pixa', '.json'])
+      for (const ext of ['.pixa', '.json', '.history'])
         if (fs.existsSync(join('Projects', id + ext)))
           fs.renameSync(join('Projects', id + ext), join('Trash', id + '-' + stamp + ext));
       broadcast({ id, trashed: true });
@@ -252,6 +261,12 @@ async function handler(req, res) {
       if (revision(f) !== (q.rev || '')) return send('External file changed', 409);
       write(f, data);
       return send(digest(data));
+    }
+    if (route === '/api/history') {
+      if (!fs.existsSync(file)) return send('Save the project first', 409);
+      if (data.length < 4 || data.readUInt16LE() !== 0x4b50) throw Error('Invalid archive');
+      write(history, data);
+      return send(true);
     }
     if (route === '/api/project') {
       if (revision(file) !== (q.rev || '')) return send('A newer version exists', 409);

@@ -1,3 +1,4 @@
+import { assemble, bytesOf, collect, compress, decodeHistory, peekHistory, reconnect, Step } from './history';
 import {
   canvas,
   composite,
@@ -117,9 +118,9 @@ export function editPixels(d: Doc, p: Uint32Array): Doc {
     layers: d.layers.map((l) => (l.id === d.active ? { ...l, [ui.mask && l.mask ? 'mask' : 'p']: p } : l)),
   };
 }
-export const undoStack: { d: Doc; label: string; s: Uint8Array }[] = [],
-  redoStack: typeof undoStack = [],
-  snapshots: typeof undoStack = [];
+export const undoStack: Step[] = [],
+  redoStack: Step[] = [],
+  snapshots: Step[] = [];
 export function editable() {
   if (ui.viewer) {
     notify('Viewing live · take control to edit');
@@ -174,6 +175,18 @@ export function undo(redo = false) {
 export function undoClick() {
   undo();
   redoStack.length = 0;
+}
+export function snapshot(label: string) {
+  snapshots.push({ d: committed, s: sel, label });
+  historyChanged();
+  save(true, true);
+  render();
+}
+export function clearSteps() {
+  undoStack.length = redoStack.length = 0;
+  ui.historyDropped = 0;
+  historyChanged();
+  render();
 }
 export function patchLayer(p: Partial<Layer>, label = 'Edit layer', id = doc.active, key = '') {
   commit(label, { ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) }, doc, sel, key);
@@ -270,8 +283,11 @@ async function syncLibrary(remote: any) {
   render();
 }
 const db = new Promise<IDBDatabase>((resolve, reject) => {
-  let req = indexedDB.open('Pixa', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('drafts');
+  let req = indexedDB.open('Pixa', 2);
+  req.onupgradeneeded = () => {
+    for (const name of ['drafts', 'history'])
+      if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
+  };
   req.onsuccess = () => resolve(req.result);
   req.onerror = () => reject(req.error);
 });
@@ -279,6 +295,15 @@ async function drafts(id?: string, obj?: any) {
   let store = (await db).transaction('drafts', obj ? 'readwrite' : 'readonly').objectStore('drafts');
   return new Promise<any>((resolve, reject) => {
     let r = obj ? store.put(obj, id) : id ? store.get(id) : store.getAll();
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function storedHistory(id: string, bytes?: Uint8Array, remove = false) {
+  const write = bytes || remove,
+    store = (await db).transaction('history', write ? 'readwrite' : 'readonly').objectStore('history');
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const r = remove ? store.delete(id) : bytes ? store.put(bytes, id) : store.get(id);
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
   });
@@ -359,6 +384,102 @@ function scheduleDraft() {
 function flushDraft() {
   if (draftTimer && committed) return cache(committed, true);
 }
+// Undo steps and snapshots outlive the page. They are written beside the project on the
+// host and in this browser, then reconnected to whichever document opens next.
+let historyTimer,
+  historyRev = 0,
+  historySaved = 0,
+  historyLoad = Promise.resolve(),
+  historyChain = Promise.resolve();
+// Committed pixel arrays are never changed in place, so each one is compressed only once.
+const deflated = new WeakMap<object, Promise<Uint8Array>>();
+function deflate(a: Uint32Array | Uint8Array) {
+  let z = deflated.get(a);
+  if (!z) {
+    z = background({ deflate: bytesOf(a) }).catch(() => compress(a));
+    deflated.set(a, z);
+  }
+  return z;
+}
+export function historyChanged() {
+  historyRev++;
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(saveHistory, Math.max(1, ui.opts.auto) * 1000 + 500);
+}
+export function saveHistory() {
+  clearTimeout(historyTimer);
+  historyChain = historyChain
+    .then(async () => {
+      await historyLoad;
+      await saveChain;
+      const d = committed,
+        n = historyRev;
+      if (!d || ui.viewer || n === historySaved) return;
+      const h = { head: d, undo: undoStack.slice(), redo: redoStack.slice(), snapshots: snapshots.slice() };
+      const { meta, arrays } = collect({ ...h, time: Date.now() }),
+        bytes = assemble(meta, await Promise.all(arrays.map(deflate)));
+      ui.historyDropped = meta.dropped;
+      await storedHistory(d.id, bytes).catch(() => {});
+      if (!ui.online) return;
+      try {
+        await api('history?' + new URLSearchParams({ id: d.id, session }), bytes);
+      } catch (e) {
+        // 409: the project is not on the host yet. The next project save retries.
+        if (e.status === 409) return;
+        if (e.status !== 423) throw e;
+      }
+      if (committed?.id === d.id) historySaved = n;
+    })
+    .catch((e) => notify('History not saved · ' + (e.message || e)));
+  return historyChain;
+}
+async function restoreHistory(d: Doc) {
+  const id = d.id,
+    found: Uint8Array[] = [];
+  try {
+    const x = await storedHistory(id);
+    if (x) found.push(x);
+  } catch {}
+  if (ui.online)
+    try {
+      const b = new Uint8Array(await (await api('history?id=' + id, undefined, true)).arrayBuffer());
+      if (b.length) found.push(b);
+    } catch {}
+  let best: Uint8Array,
+    time = -1;
+  for (const b of found)
+    try {
+      const m = peekHistory(b);
+      if (m.id === id && m.time > time) [best, time] = [b, m.time];
+    } catch {}
+  if (!best || committed?.id !== id) return;
+  let h;
+  try {
+    h = await background({ history: best });
+  } catch {
+    try {
+      h = decodeHistory(best);
+    } catch {
+      return notify('Stored history could not be read');
+    }
+  }
+  if (committed?.id !== id) return;
+  const r = reconnect(h, d),
+    fresh = !undoStack.length && !redoStack.length;
+  undoStack.unshift(...r.undo);
+  if (fresh) redoStack.push(...r.redo);
+  snapshots.unshift(...r.snapshots);
+  ui.historyDropped = h.dropped;
+  if (r.bridged || !fresh) historyChanged();
+  render();
+}
+function resetHistory(d: Doc) {
+  undoStack.length = redoStack.length = snapshots.length = 0;
+  ui.historyDropped = 0;
+  clearTimeout(historyTimer);
+  historySaved = historyRev;
+  historyLoad = restoreHistory(d).catch(() => {});
+}
 export function thumb(d: Doc, max = 96) {
   let w = Math.min(max, d.w),
     h = Math.max(1, Math.round((w * d.h) / d.w));
@@ -380,6 +501,7 @@ function dirty() {
   ui.dirty = true;
   ui.status = ui.online ? 'Saving…' : 'Offline draft';
   scheduleDraft();
+  historyChanged();
   if (ui.online && ui.watchers) send({ id: doc.id, preview: thumb(doc, 600) });
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => save(), ui.opts.auto * 1000);
@@ -419,6 +541,7 @@ export function save(force = false, snapshot = false) {
       ui.dirty = n !== revision;
       ui.status = ui.dirty ? 'Saving…' : 'Saved';
       await cache(ui.dirty ? committed : d, ui.dirty);
+      if (historySaved !== historyRev) saveHistory();
       render();
     })
     .catch((e) => {
@@ -509,9 +632,12 @@ export async function gallery() {
   modal('Gallery');
 }
 export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
+  await saveHistory();
   if (doc && doc.id !== d.id) {
     await flushDraft();
     if (ui.link && ui.dirty) await publish();
+    // A linked export already under way must finish before editing control is released.
+    await exportChain;
     if (ui.dirty) await save();
     clearTimeout(linkTimer);
     clearTimeout(saveTimer);
@@ -541,7 +667,6 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
   localStorage.lastPixa = d.id;
   revision++;
   sel = null;
-  undoStack.length = redoStack.length = snapshots.length = 0;
   ui.watchers = false;
   ui.tabs = ui.tabs.filter((t) => t.id !== d.id).concat([{ name: d.name, id: d.id }]);
   Object.assign(ui, {
@@ -567,6 +692,7 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
   send({ id: d.id });
   if (dirtyDoc) dirty();
   else cache(d, false);
+  resetHistory(d);
   render();
 }
 export async function load(id: string, time = '', force = false) {
@@ -598,6 +724,7 @@ export async function trash(id: string) {
   try {
     await api('trash?id=' + id, '');
     await removeDraft(id).catch(() => {});
+    await storedHistory(id, undefined, true).catch(() => {});
     delete localStorage['link_' + id];
     ui.tabs = ui.tabs.filter((t) => t.id !== id);
     ui.projects = ui.projects?.filter((p) => p.id !== id);
@@ -661,6 +788,7 @@ async function connect() {
       if (doc !== committed && ui.cancelPreview) ui.cancelPreview();
       if (ui.link && ui.dirty) await publish();
       if (ui.dirty) await save();
+      await saveHistory();
       if (!ui.dirty && !ui.blocked && doc.id === m.id) send({ id: m.id, grant: m.request });
       else notify('Save the draft before handing off');
       return;
@@ -692,7 +820,7 @@ async function connect() {
           committed = doc = d;
           ui.previewImage = null;
           sel = null;
-          undoStack.length = redoStack.length = 0;
+          resetHistory(d);
           cache(d, false);
           render();
         }
@@ -728,9 +856,11 @@ export async function start() {
 window.addEventListener('pagehide', () => {
   flushDraft();
   if (ui.dirty) save();
+  saveHistory();
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
   flushDraft();
   if (ui.dirty) save();
+  saveHistory();
 });

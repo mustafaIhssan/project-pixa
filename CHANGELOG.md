@@ -22,9 +22,11 @@
 - Polygon select and Crop work on locked layers like the other selection tools.
 - JPEG exports place transparency on white. Unsupported WebP encoding reports an error.
 - Damaged project metadata is repaired on open.
+- Switching documents waits for a linked PNG export in progress, instead of releasing editing control mid-export.
 
 ### Added
 
+- Undo history and named snapshots are kept after closing or reloading a project and move with it to another device. History → Clear steps forgets them.
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Each project keeps its 100 newest backups.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
