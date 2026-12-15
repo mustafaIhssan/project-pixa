@@ -10,7 +10,8 @@
     "test": "node --test --test-isolation=none tests/*.test.mjs",
     "check": "tsc --noEmit",
     "test:browser": "node tests/browser.mjs",
-    "package": "node package.mjs"
+    "package": "node package.mjs",
+    "export": "node cli.mjs"
   },
   "dependencies": {
     "fflate": "0.8.3",

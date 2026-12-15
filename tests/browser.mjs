@@ -233,6 +233,24 @@ try {
     .waitFor();
   await p.context().setOffline(false);
   await p.waitForTimeout(3550);
+  // Atlas export downloads a ZIP with the packed PNG and TexturePacker JSON.
+  {
+    const { unzipSync, strFromU8 } = await import('fflate');
+    await click('Export');
+    await p.locator('.dialog select').first().selectOption('Atlas');
+    await p.getByLabel('Atlas data').selectOption('JSON Array');
+    const down = p.waitForEvent('download');
+    await click('Download');
+    const atlasZip = (await down).suggestedFilename();
+    assert.match(atlasZip, /^Moonfall\w*_atlas\.zip$/);
+    await (await down).saveAs('.tools/' + atlasZip);
+    const files = unzipSync(new Uint8Array(fs.readFileSync('.tools/' + atlasZip))),
+      name = atlasZip.slice(0, -10),
+      data = JSON.parse(strFromU8(files[name + '.json']));
+    assert.equal(data.meta.app, 'Pixa');
+    assert.equal(data.frames[0].filename, name + '_0');
+    assert.equal(new DataView(files[name + '.png'].buffer).getUint32(16), data.meta.size.w);
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

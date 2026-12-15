@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import { useState } from 'react';
 import { filePicker, read, resize, run, transform } from './actions';
 import { blank, canvas, cell, col, composite, counts, current, hex, nearest, remap, single } from './engine';
+import { pixels } from './engine';
 import {
   api,
   commit,
@@ -21,7 +22,7 @@ import {
   work,
 } from './session';
 import { isolate } from './stage';
-import { B, Choice, Num, Range } from './widgets';
+import { B, Check, Choice, Num, Range } from './widgets';
 const presets = [8, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048]
   .map((n) => [n, n])
   .concat([
@@ -518,7 +519,8 @@ export function Export() {
     [pattern, P] = useState('{name}_{item}'),
     [from, F] = useState(1),
     [to, U] = useState(doc.sheet.rows * doc.sheet.cols),
-    [busy, A] = useState(false);
+    [busy, A] = useState(false),
+    [pack, K] = useState({ preset: 'JSON Hash', padding: 1, extrude: false, pot: false, dropEmpty: true });
   async function go() {
     A(true);
     try {
@@ -561,6 +563,24 @@ export function Export() {
           ),
           name + '_palettes.png',
         );
+      } else if (type === 'Atlas') {
+        let { atlas, encodePng } = await import('./atlas'),
+          a = atlas(pixels(composite(doc)), doc.w, s, name, {
+            format: pack.preset === 'JSON Array' ? 'array' : 'hash',
+            padding: pack.padding,
+            extrude: pack.extrude ? 1 : 0,
+            pot: pack.pot,
+            dropEmpty: pack.dropEmpty,
+            scale: +scale,
+          });
+        let zip = zipSync(
+          {
+            [name + '.png']: encodePng(a.pixels, a.w, a.h),
+            [name + '.json']: strToU8(JSON.stringify(a.data, null, 2)),
+          },
+          { level: 0 },
+        );
+        download(new Blob([zip as any]), name + '_atlas.zip');
       } else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
         let out = image(composite(doc), undefined, +scale);
         if (type === 'JPEG') {
@@ -628,6 +648,7 @@ export function Export() {
             'Layers',
             'Variants',
             'Resolutions',
+            'Atlas',
             'Palette texture',
             'Metadata',
           ]}
@@ -646,7 +667,26 @@ export function Export() {
           <Num label="To" value={to} min={from} max={doc.sheet.rows * doc.sheet.cols} on={U} />
         </div>
       )}
-      {['Sprites', 'Layers', 'Variants', 'PNG', 'JPEG', 'WebP'].includes(type) && (
+      {type === 'Atlas' && (
+        <>
+          <div className="row">
+            <Choice
+              title="Atlas data"
+              value={pack.preset}
+              items={['JSON Hash', 'JSON Array']}
+              on={(preset) => K({ ...pack, preset })}
+            />
+            <Num label="Padding" max={64} value={pack.padding} on={(padding) => K({ ...pack, padding })} />
+          </div>
+          <div className="row">
+            <Check label="Extrude 1 px" value={pack.extrude} on={(extrude) => K({ ...pack, extrude })} />
+            <Check label="Power of two" value={pack.pot} on={(pot) => K({ ...pack, pot })} />
+            <Check label="Skip empty" value={pack.dropEmpty} on={(dropEmpty) => K({ ...pack, dropEmpty })} />
+          </div>
+          <small>Trims and packs sprites up to 4096 × 4096. ZIP with PNG and TexturePacker JSON.</small>
+        </>
+      )}
+      {['Sprites', 'Layers', 'Variants', 'PNG', 'JPEG', 'WebP', 'Atlas'].includes(type) && (
         <label>
           Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>

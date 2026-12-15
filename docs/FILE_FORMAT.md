@@ -12,4 +12,6 @@ Undo history is stored apart from the project as `Projects/<id>.history`, so por
 
 Pixa repairs missing or invalid metadata on open, such as group visibility, guides, variations, roles, layer opacity and duplicate layer IDs, rather than refusing the file.
 
+Atlas exports pair a PNG with TexturePacker-style JSON. JSON Hash keys `frames` by name and JSON Array lists them with a `filename`. Each frame has `frame`, `rotated` (always false), `trimmed`, `spriteSourceSize`, `sourceSize` and `pivot` normalized to the cell, plus `scale9Borders` (the nine-slice center rectangle in cell pixels) when the sheet has an inset. `meta` holds `app` "Pixa", `image`, `format`, `size` and `scale` "1". Frame values are in output pixels, so scaled atlases report scaled sizes.
+
 Only native files preserve Pixa-specific metadata. PSD stores layer records bottom to top, like Pixa and Photoshop. PSD reads basic 8-bit RGB raster layers with raw, PackBits or supported ZIP channels. Output uses raw raster planes and a composite. Aseprite reads first-frame 32-bit raw and compressed raster cels. Output writes a single frame with compressed RGBA layers. Keep the source for documents with animation, groups, text, adjustment layers, effects, masks, profiles or advanced constructs.

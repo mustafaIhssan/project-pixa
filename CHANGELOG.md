@@ -29,6 +29,8 @@
 - Undo history and named snapshots are kept after closing or reloading a project and move with it to another device. History → Clear steps forgets them.
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Each project keeps its 100 newest backups.
+- Export → Atlas trims and packs sprite cells into one texture with TexturePacker JSON Hash or Array data for Phaser, PixiJS and other engines.
+- `npm run export` (`node cli.mjs`) exports PNG, sprites and atlases from the command line without the server.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
 
 ### Performance
