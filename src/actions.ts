@@ -39,6 +39,7 @@ import {
 } from './session';
 import { commands, fit, isolate, region, zoom } from './stage';
 import { starter } from './starter';
+import { toggleSymmetry } from './symmetryguide';
 export const groups = [
   ['Move', 'Marquee', 'Lasso', 'Wand', 'Crop'],
   ['Pencil', 'Brush', 'Eraser', 'Fill', 'Gradient', 'Eyedropper'],
@@ -62,6 +63,7 @@ const binds = {
   Hand: 'H',
   Rotate: 'R',
   Line: 'U',
+  'Toggle symmetry': 'Shift+S',
   'Swap colors': 'X',
   'Default colors': 'D',
   Undo: 'Ctrl+Z',
@@ -117,6 +119,8 @@ export const menus = {
     'Flip horizontal',
     'Flip vertical',
     'Rotate 90°',
+    'Toggle symmetry',
+    'Symmetry options',
     'Shortcuts',
   ],
   Image: [
@@ -466,6 +470,9 @@ export function run(cmd: string) {
       break;
     case 'References':
       toggleReferences();
+      break;
+    case 'Toggle symmetry':
+      toggleSymmetry();
       break;
     default:
       if (cmd) modal(cmd);

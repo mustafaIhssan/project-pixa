@@ -195,7 +195,7 @@ const stable = (v: any) =>
       : x,
   );
 const fields = ['name', 'w', 'h', 'active', 'sheet', 'palette', 'variants', 'variant', 'roles', 'indexed'];
-const fields2 = ['guides', 'folder', 'hidden', 'master', 'groups', 'selections'];
+const fields2 = ['guides', 'folder', 'hidden', 'master', 'groups', 'selections', 'symmetry'];
 function equal(a?: Pixels, b?: Pixels) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;

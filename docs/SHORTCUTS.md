@@ -7,6 +7,7 @@
 | G / Shift+G / I | Fill, gradient, sample |
 | H / R / Z | Hand, rotate view, zoom |
 | C / U | Crop, line |
+| Shift+S | Toggle symmetry |
 | X / D | Swap colors, reset colors |
 | [ / ] | Decrease or increase size |
 | Space drag / Alt click | Pan, sample |

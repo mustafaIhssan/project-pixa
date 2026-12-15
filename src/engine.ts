@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { isGroup, PASS, plan, repairGroups, type Node } from './groups.ts';
 import { type Saved, validSaved } from './selection.ts';
+import { repairSymmetry, type Symmetry } from './symmetry.ts';
 export type Layer = {
   id: string;
   name: string;
@@ -16,6 +17,8 @@ export type Layer = {
   label?: string;
   fx?: string;
   fxColor?: string;
+  // Drawing assist: symmetry applies only to layers with it on.
+  assist?: boolean;
 };
 export type Sheet = {
   cw: number;
@@ -48,6 +51,8 @@ export type Doc = {
   master?: string;
   groups?: Record<string, { opacity: number; blend: string }>;
   selections?: Saved[];
+  // Drawing guide settings. Changing them is not an undo step.
+  symmetry?: Symmetry;
 };
 export const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -335,6 +340,11 @@ function normalize(d: any) {
     .filter((v) => v && typeof v === 'object')
     .map((v) => ({ ...v, name: String(v.name ?? 'Variation'), map: record(v.map) }));
   d.roles = record(d.roles);
+  if (d.symmetry !== undefined) {
+    const s = repairSymmetry(d.symmetry, d.w, d.h);
+    if (s) d.symmetry = s;
+    else delete d.symmetry;
+  }
   const groups = repairGroups(d.groups);
   if (groups) d.groups = groups;
   else delete d.groups;
@@ -354,6 +364,7 @@ function normalize(d: any) {
     l.opacity = clamp(l.opacity, 0, 100);
     if (typeof l.visible !== 'boolean') l.visible = true;
     if (l.group != null && typeof l.group !== 'string') delete l.group;
+    if (l.assist != null && typeof l.assist !== 'boolean') delete l.assist;
   }
   if (!d.layers.some((l) => l.id === d.active)) d.active = d.layers.at(-1).id;
 }

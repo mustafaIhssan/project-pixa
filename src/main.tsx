@@ -22,6 +22,7 @@ import {
   ui,
 } from './session';
 import { Stage, fit, isolate, redraw } from './stage';
+import { symmetry, SymmetryControls } from './symmetryguide';
 import './style.css';
 import { B, Check, Float, I, Num } from './widgets';
 function Mode() {
@@ -202,15 +203,8 @@ function Context() {
           )}
         </>
       )}
-      <B
-        n="Mirror"
-        active={ui.axis !== 'Off'}
-        tip="Symmetry and brush settings"
-        on={() => modal('Brush settings')}
-      >
-        Symmetry
-        <I n="Down" size={12} />
-      </B>
+      <div className="divider" />
+      <SymmetryControls />
       <span />
       <B n="Undo" on={() => run('Undo')} />
       <B n="Redo" on={() => run('Redo')} />
@@ -329,6 +323,7 @@ function Touch() {
         </B>
         <B n="More" tip="All commands" on={() => modal('All commands')} />
         <B n="Settings" tip="Brush settings" on={() => modal('Brush settings')} />
+        <B n="Mirror" tip="Symmetry options" active={symmetry().on} on={() => modal('Symmetry options')} />
         <B tip={ui.status} on={() => modal('Devices')}>
           <i className={'signal ' + (ui.online ? 'live' : '')} />
         </B>

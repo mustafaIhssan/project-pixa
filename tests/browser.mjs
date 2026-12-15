@@ -432,6 +432,42 @@ try {
     'reference restored after reload',
   );
   // --- End of references.
+  // Symmetry: Shift+S turns on a Vertical guide and drawing assist for the active layer.
+  // A stroke on the left is mirrored exactly on the right, and one Undo reverts both sides.
+  {
+    await btn('New project');
+    await p.locator('select[title=Preset]').selectOption('32 × 32');
+    await p.getByLabel('Columns').fill('1');
+    await click('Create project');
+    await wait('32 × 32 px');
+    await p.getByRole('dialog').waitFor({ state: 'detached' });
+    await p.keyboard.press('Shift+S');
+    await p.locator('.symmetry line').first().waitFor({ state: 'attached' });
+    await p.keyboard.press('b');
+    const art = p.locator('.paper canvas').first(),
+      half = (right) =>
+        art.evaluate((c, x) => c.getContext('2d').getImageData(x, 0, 16, 32).data.join(), right ? 16 : 0),
+      left = await half(false),
+      right = await half(true),
+      r = await art.boundingBox(),
+      y = r.y + r.height * 0.4;
+    await p.mouse.move(r.x + r.width * 0.15, y);
+    await p.mouse.down();
+    await p.mouse.move(r.x + r.width * 0.3, y + r.height * 0.1, { steps: 4 });
+    await p.mouse.up();
+    await delay(120);
+    assert.notEqual(await half(false), left, 'symmetry stroke drawn');
+    assert.notEqual(await half(true), right, 'mirrored side changed');
+    const mirrored = await art.evaluate((c) => {
+      const d = new Uint32Array(c.getContext('2d').getImageData(0, 0, 32, 32).data.buffer);
+      return d.every((v, i) => v === d[i - (i % 32) + 31 - (i % 32)]);
+    });
+    assert.ok(mirrored, 'mirror is pixel exact');
+    await btn('Undo');
+    await delay(120);
+    assert.equal(await half(false), left, 'undo reverts the stroke');
+    assert.equal(await half(true), right, 'undo reverts the mirrored copy');
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

@@ -4,6 +4,8 @@ PIXA is a ZIP container. project.json stores the version in format, a stable ID,
 
 The optional `selections` array holds named saved selections as `{ name, rle }`. rle lists run lengths of alternating unselected and selected pixels in row-major order, starting with unselected, so a selection starting at the first pixel begins with 0. The runs must total width × height. Entries that do not are dropped on open, and files without the field remain valid. Resizing or cropping resamples saved selections with the pixels.
 
+The optional `symmetry` object holds the drawing guide: `on`, `type` (`Vertical`, `Horizontal`, `Quadrant` or `Radial`), `segments` (2 to 16), `rotational`, `visible`, `angle` in degrees clockwise from straight up (0 to 360), and an optional center `x`, `y` in document pixels on a multiple of 0.5. Without a center the guide uses the middle of the sheet or isolated cell. A layer's optional `assist` flag turns drawing assist on, so symmetry applies to it.
+
 Each layer uses its zero-based position. N.rgba is a row-major array of 8-bit R, G, B, A values. For indexed files N.idx uses little-endian 32-bit values with the palette index in the bottom 24 bits and alpha in the high byte. Fully transparent pixels have zero alpha. Optional N.mask holds RGBA mask bytes with visibility in alpha. The in-memory editing path expands indices and restricts brush output to palette colors.
 
 ## History sidecar version 1
@@ -22,7 +24,7 @@ Reference images live apart from the project in `References/<id>/`, so PIXA copi
 
 ## Repair
 
-Pixa repairs missing or invalid metadata on open, such as group visibility, group opacity and blend modes, guides, variations, roles, layer opacity and duplicate layer IDs, rather than refusing the file.
+Pixa repairs missing or invalid metadata on open, such as group visibility, group opacity and blend modes, guides, symmetry settings, variations, roles, layer opacity, drawing assist flags and duplicate layer IDs, rather than refusing the file.
 
 Atlas exports pair a PNG with TexturePacker-style JSON. JSON Hash keys `frames` by name and JSON Array lists them with a `filename`. Each frame has `frame`, `rotated` (always false), `trimmed`, `spriteSourceSize`, `sourceSize` and `pivot` normalized to the cell, plus `scale9Borders` (the nine-slice center rectangle in cell pixels) when the sheet has an inset. `meta` holds `app` "Pixa", `image`, `format`, `size` and `scale` "1". Frame values are in output pixels, so scaled atlases report scaled sizes.
 

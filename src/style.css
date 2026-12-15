@@ -446,6 +446,27 @@ aside .active {
   overflow: hidden;
   pointer-events: none;
 }
+.layer .assist {
+  display: flex;
+  color: var(--muted);
+}
+.layer .assist.on {
+  color: var(--accent);
+}
+.symmetry {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+.symmetry svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.symmetry .held .dot {
+  fill: #fff;
+}
 .paper canvas,
 #cursor {
   position: absolute;

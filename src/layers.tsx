@@ -269,6 +269,14 @@ export function Layers() {
                       {item.clip ? '↳ ' : ''}
                       {item.name}
                     </span>
+                    {item.assist && (
+                      <span
+                        className={'assist' + (doc.symmetry?.on ? ' on' : '')}
+                        title="Drawing assist: symmetry applies to this layer"
+                      >
+                        <I n="Mirror" size={12} />
+                      </span>
+                    )}
                     {item.locked ? <I n="Lock" size={12} /> : item.fx ? 'fx' : null}
                   </div>
                 </React.Fragment>
@@ -367,6 +375,11 @@ export function LayerProps() {
       </div>
       <Check label="Alpha lock" value={l.alpha} on={(alpha) => patchLayer({ alpha })} />
       <Check label="Clip to base layer" value={l.clip} on={(clip) => patchLayer({ clip })} />
+      <Check
+        label="Drawing assist (symmetry)"
+        value={l.assist}
+        on={(assist) => patchLayer({ assist }, 'Drawing assist')}
+      />
       <B
         on={() => {
           ui.mask = !l.mask;
