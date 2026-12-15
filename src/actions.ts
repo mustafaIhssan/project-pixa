@@ -12,6 +12,8 @@ import {
 } from './engine';
 import { editLayers } from './groups';
 import { duplicate, merge, remove } from './layers';
+import { nudgeSelection, selectionCommand } from './selectdialogs';
+import { resampleSaved } from './selection';
 import {
   bitmap,
   commit,
@@ -29,7 +31,6 @@ import {
   render,
   save,
   sel,
-  select,
   set,
   target,
   ui,
@@ -147,6 +148,14 @@ export const menus = {
     'Polygon select',
     'Wand',
     'Select color',
+    'Select layer pixels',
+    'Grow selection',
+    'Shrink selection',
+    'Border selection',
+    'Smooth selection',
+    'Transform selection',
+    'Save selection',
+    'Load selection',
   ],
   View: [
     'Fit',
@@ -214,6 +223,7 @@ export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
       h,
       sheet: single(w, h),
       layers: doc.layers.map((l) => ({ ...l, p: res(l.p), mask: l.mask && res(l.mask) })),
+      selections: resampleSaved(doc.selections, doc.w, doc.h, src, w, h),
     },
     doc,
     null,
@@ -283,6 +293,7 @@ export function run(cmd: string) {
   }
   if (!doc && !['Gallery', 'Open', 'New project', 'Moonfall study', 'Devices', 'Preferences'].includes(cmd))
     return;
+  if (selectionCommand(cmd)) return render();
   switch (cmd) {
     case 'None':
       break;
@@ -379,15 +390,6 @@ export function run(cmd: string) {
       break;
     case 'Delete layer':
       remove();
-      break;
-    case 'Select all':
-      select(new Uint8Array(doc.w * doc.h).fill(1));
-      break;
-    case 'Deselect':
-      select();
-      break;
-    case 'Invert selection':
-      select((sel || new Uint8Array(doc.w * doc.h)).map((v) => 1 - v));
       break;
     case 'Fit':
       fit();
@@ -495,6 +497,11 @@ window.addEventListener('keydown', (e) => {
   const bound = shortcuts();
   let cmd = Object.keys(bound).find((s) => matches(bound[s], key));
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
+  // With a selection tool and a selection, arrows move the outline before navigating cells.
+  if (/^(Shift\+)?Arrow/.test(key) && nudgeSelection(e.key, e.shiftKey)) {
+    e.preventDefault();
+    return;
+  }
   if (ui.isolated != null && e.key.startsWith('Arrow')) {
     isolate(
       Math.max(

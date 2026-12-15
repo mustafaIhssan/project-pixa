@@ -19,6 +19,7 @@
 | Delete or Backspace | Clear |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, paste in place (Ctrl+V also pastes images from other apps) |
 | Tab / Q / Esc | Hide panels, radial menu, cancel |
-| Arrow keys | Navigate isolated sprite cells |
+| Arrow keys / Shift+Arrow | Move the selection outline 1 or 10 px with a selection tool, otherwise navigate isolated sprite cells |
+| Ctrl+click layer thumbnail | Select layer pixels (Shift adds, Alt subtracts, both intersect) |
 
 Command on Apple keyboards substitutes for Ctrl. Some browser or system shortcuts are reserved: in an ordinary browser tab Ctrl+N and Ctrl+T open browser windows and tabs, so use the Alt alternatives there. Rebind in Edit → Shortcuts or use the menu command. Separate alternative keys with commas, such as `Delete, Backspace`.
