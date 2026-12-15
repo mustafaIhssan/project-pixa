@@ -1,6 +1,5 @@
 // Packed texture atlases from a sprite sheet. Pure raster logic without DOM or React,
 // shared by the Export dialog and the command-line export in cli.mjs.
-import { zlibSync } from 'fflate';
 import { cell, type Sheet } from './engine.ts';
 
 export type AtlasOptions = {
@@ -227,44 +226,6 @@ export function atlas(
   return { w: size.w, h: size.h, pixels: out, frames, data };
 }
 
-const crcTable = Array.from({ length: 256 }, (_, n) => {
-  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
-  return n >>> 0;
-});
-function crc(bytes: Uint8Array) {
-  let c = 0xffffffff;
-  for (const b of bytes) c = crcTable[(c ^ b) & 255] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-// Minimal lossless 8-bit RGBA PNG writer, so exports keep exact translucent colors
-// and work without a canvas.
-export function encodePng(p: Uint32Array, w: number, h: number) {
-  const bytes = new Uint8Array(p.buffer, p.byteOffset, w * h * 4),
-    raw = new Uint8Array((w * 4 + 1) * h);
-  for (let y = 0; y < h; y++) raw.set(bytes.subarray(y * w * 4, (y + 1) * w * 4), y * (w * 4 + 1) + 1);
-  const chunks: Uint8Array[] = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])];
-  function chunk(type: string, data: Uint8Array) {
-    const c = new Uint8Array(data.length + 12),
-      v = new DataView(c.buffer);
-    v.setUint32(0, data.length);
-    for (let i = 0; i < 4; i++) c[4 + i] = type.charCodeAt(i);
-    c.set(data, 8);
-    v.setUint32(data.length + 8, crc(c.subarray(4, data.length + 8)));
-    chunks.push(c);
-  }
-  const head = new Uint8Array(13),
-    v = new DataView(head.buffer);
-  v.setUint32(0, w);
-  v.setUint32(4, h);
-  head.set([8, 6, 0, 0, 0], 8);
-  chunk('IHDR', head);
-  chunk('IDAT', zlibSync(raw, { level: 6 }));
-  chunk('IEND', new Uint8Array(0));
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.length;
-  }
-  return out;
-}
+// Lossless 8-bit RGBA PNG, shared with the other exports, so translucent colors stay exact
+// and atlases work without a canvas.
+export { encodeRGBA as encodePng } from './png.ts';

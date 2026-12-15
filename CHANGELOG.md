@@ -22,6 +22,7 @@
 - Polygon select and Crop work on locked layers like the other selection tools.
 - JPEG exports place transparency on white. Unsupported WebP encoding reports an error.
 - Damaged project metadata is repaired on open.
+- Command-line export applies group opacity and blend modes, and the on-canvas transform moves every layer of a selected group.
 - Switching documents waits for a linked PNG export in progress, instead of releasing editing control mid-export.
 
 ### Added

@@ -1,6 +1,7 @@
 import type { PointerEvent } from 'react';
 import { box, cell, current, Doc } from './engine';
 import { dragTo, frame, grab, Grip, handles, opaque, Params, snapScale } from './freetransform';
+import { editLayers } from './groups';
 import { enlarge, Enlarged, fits, methods, rightAngle, transformWith } from './rotsprite';
 import { commit, doc, editable, editPixels, notify, opt, preview, render, sel, select, ui } from './session';
 import { B, Choice, Num } from './widgets';
@@ -15,6 +16,9 @@ type State = Params & {
   clip: number[];
   method: string;
   big?: Enlarged | null;
+  // Other layers of a selected group or multi-selection, transformed with the same box.
+  others: string[];
+  bigs: Map<string, Enlarged>;
   drag?: { id: number; grip: Grip; x: number; y: number; start: Params };
 };
 let xf: State | null = null,
@@ -29,10 +33,23 @@ function pixels(s: State, p = s.src, selection = s.selection, big?: Enlarged | n
   const { base, box, clip, sx, sy, angle, dx, dy, method } = s;
   return transformWith(method, p, base.w, base.h, box, selection, clip, sx, sy, angle, dx, dy, big);
 }
+// Transforms the active layer and any other selected layers. Each layer's RotSprite
+// enlargement is computed once and reused while the box is shown.
+function transformed(s: State) {
+  const rot = s.method === 'RotSprite' && !rightAngle(s.angle) && fits(s.box),
+    big = (id: string, p: Uint32Array) => {
+      if (!rot) return undefined;
+      if (!s.bigs.has(id)) s.bigs.set(id, enlarge(p, s.base.w, s.base.h, s.box, s.selection, s.clip));
+      return s.bigs.get(id);
+    };
+  if (rot && s.big === undefined) s.big = enlarge(s.src, s.base.w, s.base.h, s.box, s.selection, s.clip);
+  const others = new Map(s.base.layers.filter((l) => s.others.includes(l.id)).map((l) => [l.p, l.id]));
+  return editLayers(editPixels(s.base, pixels(s, s.src, s.selection, s.big)), s.others, (p) =>
+    pixels(s, p, s.selection, big(others.get(p) || '', p)),
+  );
+}
 function result(s: State) {
-  if (s.method === 'RotSprite' && !rightAngle(s.angle) && fits(s.box) && s.big === undefined)
-    s.big = enlarge(s.src, s.base.w, s.base.h, s.box, s.selection, s.clip);
-  return still(s) ? s.base : editPixels(s.base, pixels(s, s.src, s.selection, s.big));
+  return still(s) ? s.base : transformed(s);
 }
 function show() {
   raf = 0;
@@ -58,7 +75,21 @@ export function startTransform() {
   if (l.locked) return notify('Layer locked');
   const src = ui.mask && l.mask ? l.mask : l.p,
     clip = area(doc),
-    b = sel ? box(sel, doc.w, doc.h) : opaque(src, doc.w, clip);
+    // A selected group or multi-selection moves together inside one box.
+    others = ui.mask
+      ? []
+      : doc.layers.filter((o) => o.id !== l.id && !o.locked && (ui.multi || []).includes(o.id)),
+    b = sel
+      ? box(sel, doc.w, doc.h)
+      : [src, ...others.map((o) => o.p)]
+          .map((p) => opaque(p, doc.w, clip))
+          .filter(Boolean)
+          .reduce((a, c) => {
+            if (!a) return c;
+            const x = Math.min(a[0], c[0]),
+              y = Math.min(a[1], c[1]);
+            return [x, y, Math.max(a[0] + a[2], c[0] + c[2]) - x, Math.max(a[1] + a[3], c[1] + c[3]) - y];
+          }, null);
   if (!b) return notify('Nothing to transform on this layer');
   const method = methods.includes(ui.opts.rotation) ? ui.opts.rotation : 'RotSprite';
   xf = {
@@ -69,6 +100,8 @@ export function startTransform() {
     box: b,
     clip,
     method,
+    others: others.map((o) => o.id),
+    bigs: new Map(),
     sx: 1,
     sy: 1,
     angle: 0,
@@ -93,7 +126,7 @@ export function applyTransform() {
   const s = xf;
   if (!s) return;
   if (still(s) || stale(s)) return cancelTransform();
-  const next = editPixels(s.base, pixels(s, s.src, s.selection, s.big)),
+  const next = transformed(s),
     // The selection follows the pixels it holds.
     moved =
       s.selection &&

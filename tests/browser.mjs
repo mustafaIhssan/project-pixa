@@ -363,6 +363,15 @@ try {
     assert.notEqual(await paint(), plain, 'group move');
     await btn('Undo');
     assert.equal(await paint(), plain, 'group move is one step');
+    // On-canvas transform moves every layer of the selected group in one step.
+    await header.click();
+    await p.locator('.stage').hover();
+    await p.keyboard.press('Control+t');
+    await p.keyboard.press('Shift+ArrowRight');
+    await p.keyboard.press('Enter');
+    assert.notEqual(await paint(), plain, 'group on-canvas transform');
+    await btn('Undo');
+    assert.equal(await paint(), plain, 'group on-canvas transform is one step');
     await btn('Undo');
     assert.equal(await p.locator('.group').count(), 0, 'grouping undone');
   }
