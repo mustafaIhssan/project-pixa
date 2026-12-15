@@ -10,6 +10,7 @@ import {
   uid,
   unpack,
 } from './engine';
+import { editLayers } from './groups';
 import { duplicate, merge, remove } from './layers';
 import {
   bitmap,
@@ -174,20 +175,23 @@ export function close() {
 // values and quarter turns of odd-by-even areas stay on the pixel grid.
 export function transform(sx = 1, sy = 1, angle = 0, dx = 0, dy = 0) {
   if (current(doc).locked) return notify('Layer locked');
-  let v = transformPixels(
-    target(),
-    doc.w,
-    doc.h,
-    sel ? box(sel, doc.w, doc.h) : region(),
-    sel,
-    region(),
-    sx,
-    sy,
-    angle,
-    dx,
-    dy,
-  );
-  commit('Transform', editPixels(doc, v), doc, null);
+  const move = (p: Uint32Array) =>
+    transformPixels(
+      p,
+      doc.w,
+      doc.h,
+      sel ? box(sel, doc.w, doc.h) : region(),
+      sel,
+      region(),
+      sx,
+      sy,
+      angle,
+      dx,
+      dy,
+    );
+  // A selected group or multi-selection transforms together around the same box.
+  const others = ui.mask ? [] : (ui.multi || []).filter((id: string) => id !== doc.active);
+  commit('Transform', editLayers(editPixels(doc, move(target())), others, move), doc, null);
 }
 export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
   blank('', single(w, h));

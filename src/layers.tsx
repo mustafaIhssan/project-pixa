@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { composite, current, layer, pixels, uid, visible } from './engine';
+import { BLENDS, GROUP_BLENDS, groupProps, members, PASS, withGroup } from './groups';
 import {
   active,
   api,
@@ -51,7 +52,9 @@ export function merge(all = false) {
   if (!all && group.some((l) => !visible(doc, l))) return notify('Show both layers before merging');
   if (!shown.length) return notify('No visible layers to flatten');
   let l = layer(all ? 'Flattened' : layers[a].name, 0);
-  l.p = pixels(composite({ ...doc, variant: -1, layers: shown }));
+  // Flatten bakes group blending. Merge down stays inside the lower layer's group.
+  l.p = pixels(composite({ ...doc, variant: -1, layers: shown, groups: all ? doc.groups : undefined }));
+  if (!all && layers[a].group) l.group = layers[a].group;
   if (all) layers = [...group.filter((x) => !shown.includes(x)), l];
   else layers.splice(a, n, l);
   ui.mask = false;
@@ -67,6 +70,22 @@ function group() {
         [doc.active, ...(ui.multi || [])].includes(l.id) ? { ...l, group: name } : l,
       ),
     });
+}
+// Clicking a group header selects all of its layers, nested groups included, so Move,
+// Transform, flips and rotation apply to the whole group in one undo step.
+function selectGroup(g: string) {
+  const ids = members(doc.layers, g).map((l) => l.id);
+  if (!ids.length) return;
+  active(ids.at(-1));
+  set({ multi: ids, group: g });
+}
+// The group whose layers are exactly the current selection, if any. Clicking a single
+// layer clears the multi-selection, which also leaves group editing.
+function chosenGroup() {
+  const g = ui.multi?.length && ui.group,
+    ids = g ? members(doc.layers, g).map((l) => l.id) : [],
+    chosen = new Set([doc.active, ...(ui.multi || [])]);
+  return ids.length && ids.length === chosen.size && ids.every((id) => chosen.has(id)) ? g : '';
 }
 function Thumb({ p }) {
   let ref = useRef<HTMLCanvasElement>(null);
@@ -88,7 +107,9 @@ function reorder(id, j) {
 export function Layers() {
   let l = current(doc),
     layers = doc.layers.slice().reverse(),
-    groups = new Set();
+    groups = new Set(),
+    chosen = chosenGroup(),
+    props = groupProps(doc.groups, chosen);
   return (
     <div className="layers">
       <div className="head tabs">
@@ -103,44 +124,36 @@ export function Layers() {
       {ui.panel === 'Layers' ? (
         <>
           <div className="row blend">
+            {/* With a group selected, the same controls edit the group instead of a layer. */}
             <Choice
-              items={[
-                'source-over',
-                'multiply',
-                'screen',
-                'overlay',
-                'darken',
-                'lighten',
-                'color-dodge',
-                'color-burn',
-                'hard-light',
-                'soft-light',
-                'difference',
-                'exclusion',
-                'hue',
-                'color',
-                'saturation',
-                'luminosity',
-              ]}
-              value={l.blend}
-              on={(blend) => patchLayer({ blend })}
+              title={chosen ? 'Group blend mode' : undefined}
+              items={chosen ? GROUP_BLENDS : BLENDS}
+              value={chosen ? props.blend : l.blend}
+              on={(blend) =>
+                chosen ? commit('Group blend', withGroup(doc, chosen, { blend })) : patchLayer({ blend })
+              }
             />
             <label>
               Opacity
               <input
-                aria-label="Layer opacity"
+                key={chosen ? 'group' : 'layer'}
+                aria-label={chosen ? 'Group opacity' : 'Layer opacity'}
                 type="number"
                 min="0"
                 max="100"
-                value={l.opacity}
+                value={chosen ? props.opacity : l.opacity}
                 onChange={(e) => {
                   if (e.target.value === '') return;
-                  patchLayer(
-                    { opacity: Math.min(100, Math.max(0, +e.target.value)) },
-                    'Layer opacity',
-                    l.id,
-                    'opacity:' + l.id,
-                  );
+                  const opacity = Math.min(100, Math.max(0, +e.target.value));
+                  if (chosen)
+                    commit(
+                      'Group opacity',
+                      withGroup(doc, chosen, { opacity }),
+                      doc,
+                      sel,
+                      'group-opacity:' + chosen,
+                    );
+                  else patchLayer({ opacity }, 'Layer opacity', l.id, 'opacity:' + l.id);
                 }}
               />
               %
@@ -154,22 +167,36 @@ export function Layers() {
                   {path.map((g, j) => {
                     if (groups.has(g)) return;
                     groups.add(g);
+                    const gp = groupProps(doc.groups, g);
                     return (
-                      <div key={g} className="row group" style={{ paddingLeft: 6 + j * 10 }}>
+                      <div
+                        key={g}
+                        className={'row group' + (g === chosen ? ' selected' : '')}
+                        style={{ paddingLeft: 6 + j * 10 }}
+                        title={'Select group ' + g}
+                        onClick={() => selectGroup(g)}
+                      >
                         <B
                           n="Eye"
+                          tip={'Toggle group ' + g}
                           active={!doc.hidden.includes(g)}
-                          on={() =>
+                          on={(e) => {
+                            e.stopPropagation();
                             commit('Group visibility', {
                               ...doc,
                               hidden: doc.hidden.includes(g)
                                 ? doc.hidden.filter((h) => h !== g)
                                 : [...doc.hidden, g],
-                            })
-                          }
+                            });
+                          }}
                         />
                         <I n="Folder" />
-                        {g}
+                        <span>{g}</span>
+                        {(gp.blend !== PASS || gp.opacity < 100) && (
+                          <small>
+                            {gp.blend === 'source-over' ? 'Normal' : gp.blend} {gp.opacity}%
+                          </small>
+                        )}
                       </div>
                     );
                   })}

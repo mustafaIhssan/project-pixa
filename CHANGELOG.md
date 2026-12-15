@@ -30,6 +30,7 @@
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Each project keeps its 100 newest backups.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
+- Group layers have their own opacity and blend mode. Pass through keeps today's rendering; other settings blend the group as one image. Clicking a group header selects its layers, so Move, Transform, flips and rotation apply to the whole group in one undo step.
 
 ### Performance
 

@@ -675,7 +675,8 @@ aside .active {
 .layer:hover {
   background: var(--hover);
 }
-.layer.selected {
+.layer.selected,
+.group.selected {
   background: var(--tint);
   border-left: 3px solid var(--accent) !important;
 }
@@ -693,7 +694,15 @@ aside .active {
 .layer .mask.active {
   outline: 2px solid var(--accent);
 }
-.layer span {
+.group:hover {
+  background: var(--hover);
+}
+.group small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.layer span,
+.group span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

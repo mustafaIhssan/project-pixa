@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { isGroup, PASS, plan, repairGroups, type Node } from './groups.ts';
 export type Layer = {
   id: string;
   name: string;
@@ -44,6 +45,7 @@ export type Doc = {
   folder: string;
   hidden: string[];
   master?: string;
+  groups?: Record<string, { opacity: number; blend: string }>;
 };
 export const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -331,6 +333,9 @@ function normalize(d: any) {
     .filter((v) => v && typeof v === 'object')
     .map((v) => ({ ...v, name: String(v.name ?? 'Variation'), map: record(v.map) }));
   d.roles = record(d.roles);
+  const groups = repairGroups(d.groups);
+  if (groups) d.groups = groups;
+  else delete d.groups;
   if (!Number.isInteger(d.variant) || d.variant < -1 || d.variant >= d.variants.length) d.variant = -1;
   d.indexed = !!d.indexed;
   const ids = new Set();
@@ -452,6 +457,10 @@ function surface(
   surfaces.set(l.id, { p: l.p, mask: l.mask, map, c });
   return c;
 }
+// Groups with their own blend mode or opacity draw into one reusable buffer per nesting depth.
+const isolation: HTMLCanvasElement[] = [];
+// A layer array changed in place outside the active layer (a multi-layer move) needs a fresh surface.
+export const forget = (id: string) => surfaces.delete(id);
 export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) {
   const { w, h } = d,
     t = target.getContext('2d')!,
@@ -465,8 +474,45 @@ export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) 
     t.clip();
   }
   t.clearRect(x, y, r - x, b - y);
+  draw(d, plan(d.layers, d.groups), t, map, [x, y, r, b], 0);
+  if (damage) t.restore();
+  return target;
+}
+// Clipped layers clip to the nearest base below them within the same group buffer.
+function draw(
+  d: Doc,
+  nodes: Node[],
+  t: CanvasRenderingContext2D,
+  map: Record<string, string>,
+  area: number[],
+  depth: number,
+) {
+  const { w, h } = d,
+    [x, y, r, b] = area,
+    shown = (n: Node): boolean => (isGroup(n) ? n.children.some(shown) : visible(d, n));
   let base: HTMLCanvasElement;
-  for (const l of d.layers) {
+  for (const l of nodes) {
+    if (isGroup(l)) {
+      base = null;
+      if (!shown(l)) continue;
+      let c = isolation[depth];
+      if (!c || c.width !== w || c.height !== h) c = isolation[depth] = canvas(w, h);
+      const g = c.getContext('2d')!;
+      g.save();
+      g.beginPath();
+      g.rect(x, y, r - x, b - y);
+      g.clip();
+      g.clearRect(x, y, r - x, b - y);
+      draw(d, l.children, g, map, area, depth + 1);
+      g.restore();
+      t.save();
+      t.globalAlpha = l.opacity / 100;
+      t.globalCompositeOperation = (l.blend === PASS ? 'source-over' : l.blend) as GlobalCompositeOperation;
+      t.drawImage(c, 0, 0);
+      t.restore();
+      base = c;
+      continue;
+    }
     if (!l.clip) base = null;
     if (!visible(d, l)) continue;
     let c = surface(l, w, h, map, l.id === d.active, [x, y, r, b]);
@@ -502,6 +548,4 @@ export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) 
     t.drawImage(c, 0, 0);
     t.restore();
   }
-  if (damage) t.restore();
-  return target;
 }

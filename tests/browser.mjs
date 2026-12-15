@@ -233,6 +233,37 @@ try {
     .waitFor();
   await p.context().setOffline(false);
   await p.waitForTimeout(3550);
+  // Group layers: group two layers, then fade, flip and move the group, one undo step each.
+  const plain = await paint();
+  await p
+    .locator('.layer')
+    .filter({ hasText: 'Cottage' })
+    .click({ modifiers: ['Shift'] });
+  p.once('dialog', (d) => d.accept('Scene'));
+  await btn('Group layers');
+  const header = p.locator('.group').filter({ hasText: 'Scene' });
+  await header.click();
+  await p.getByLabel('Group opacity').fill('40');
+  assert.notEqual(await paint(), plain, 'group opacity');
+  await btn('Undo');
+  assert.equal(await paint(), plain, 'group opacity undo');
+  await p.locator('nav').getByText('Edit', { exact: true }).click();
+  await p.locator('.dropdown button').filter({ hasText: 'Flip horizontal' }).first().click();
+  assert.notEqual(await paint(), plain, 'group flip');
+  await btn('Undo');
+  assert.equal(await paint(), plain, 'group flip is one step');
+  await header.click();
+  await btn('Move (V)');
+  const r = await p.locator('.paper').evaluate((el) => el.getBoundingClientRect());
+  await p.mouse.move(r.left + r.width / 2, r.top + r.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(r.left + r.width / 2 + 30, r.top + r.height / 2 + 12, { steps: 3 });
+  await p.mouse.up();
+  assert.notEqual(await paint(), plain, 'group move');
+  await btn('Undo');
+  assert.equal(await paint(), plain, 'group move is one step');
+  await btn('Undo');
+  assert.equal(await p.locator('.group').count(), 0, 'grouping undone');
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;
