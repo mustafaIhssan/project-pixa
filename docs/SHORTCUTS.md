@@ -15,6 +15,7 @@
 | Ctrl+Z / Ctrl+Shift+Z | Undo, redo |
 | Ctrl+J / Ctrl+D / Ctrl+A | Duplicate, deselect, select all |
 | Ctrl+T or Alt+T / Ctrl+0 | Transform, fit |
+| Enter / Esc / Arrow keys | Apply, cancel or nudge a transform (Shift nudges 10 px) |
 | Ctrl+N or Alt+N | New project |
 | Delete or Backspace | Clear |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, paste in place (Ctrl+V also pastes images from other apps) |
