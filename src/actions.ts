@@ -118,6 +118,7 @@ export const menus = {
   ],
   Image: [
     'Resize',
+    'Offset…',
     'Crop to selection',
     'Sprite sheet',
     'Color mode',
@@ -126,7 +127,15 @@ export const menus = {
     'Replace colors',
     'Color values',
   ],
-  Layer: ['New layer', 'Duplicate layer', 'Layer properties', 'Merge down', 'Flatten', 'Delete layer'],
+  Layer: [
+    'New layer',
+    'Duplicate layer',
+    'Layer properties',
+    'Outline…',
+    'Merge down',
+    'Flatten',
+    'Delete layer',
+  ],
   Select: [
     'Select all',
     'Deselect',
@@ -149,6 +158,7 @@ export const menus = {
     'Rulers',
     'Guides',
     'Preview',
+    'Tiling',
     'Hide panels',
   ],
   Window: [
@@ -404,6 +414,9 @@ export function run(cmd: string) {
       break;
     case 'Preview':
       ui.mini = !ui.mini;
+      break;
+    case 'Tiling':
+      ui.tiles = !ui.tiles;
       break;
     case 'Studio':
     case 'Canvas':

@@ -30,6 +30,7 @@ import {
   ui,
   undoClick,
 } from './session';
+import { shade, shadeSteps, wrap, wrapFlood } from './tools';
 export let execute: (cmd: string) => void;
 export function commands(fn) {
   execute = fn;
@@ -158,6 +159,8 @@ function apply(x: number, y: number, pressure: number) {
   const size = clamp(Math.round(ui.size * (ui.pressureSize ? pressure : 1)), 1, 256),
     alpha = (ui.opacity / 100) * (ui.pressureOpacity ? pressure : 1);
   const paint = (x, y, v = c, opacity = alpha) => {
+    // Tiling wraps strokes, shapes and brush footprints within the sheet or isolated cell.
+    if (drag.wrap) [x, y] = wrap(x, y, drag.wrap);
     if (!inside(x, y)) return;
     let i = y * w + x,
       old = original[i];
@@ -172,6 +175,11 @@ function apply(x: number, y: number, pressure: number) {
       a[1] = Math.min(y - 2, a[1]);
       a[2] = Math.max(x + 3, a[2]);
       a[3] = Math.max(y + 3, a[3]);
+    }
+    // Shading ink steps the original color along its ramp, so each pixel moves once a stroke.
+    if (drag.ramp) {
+      if (opacity > 0) p[i] = shade(old, drag.ramp);
+      return;
     }
     if (tool === 'Eraser') {
       if (!L.alpha) p[i] = erase(old, opacity);
@@ -261,7 +269,8 @@ function apply(x: number, y: number, pressure: number) {
         Math.abs(q[0] - z[0]) + Math.abs(q[1] - z[1]) === 1 &&
         Math.abs(z[0] - u) + Math.abs(z[1] - v) === 1
       ) {
-        let i = z[1] * w + z[0];
+        let [zx, zy] = drag.wrap ? wrap(z[0], z[1], drag.wrap) : z,
+          i = zy * w + zx;
         p[i] = original[i];
         drag.cover[i] = 0;
         path.pop();
@@ -276,14 +285,17 @@ function apply(x: number, y: number, pressure: number) {
     p.set(original);
     drag.cover.fill(0);
     if (tool === 'Fill' || tool === 'Wand' || tool === 'Select color') {
-      let m = flood(
-        original,
-        w,
-        b * w + a,
-        ui.tol,
-        ui.global || tool === 'Select color',
-        tool === 'Fill' ? sel : null,
-      );
+      let m =
+        tool === 'Fill' && drag.wrap && !ui.global
+          ? wrapFlood(original, w, drag.wrap, b * w + a, ui.tol, sel)
+          : flood(
+              original,
+              w,
+              b * w + a,
+              ui.tol,
+              ui.global || tool === 'Select color',
+              tool === 'Fill' ? sel : null,
+            );
       m.forEach((v, i) => {
         if (v && !inside(i % w, (i / w) | 0)) m[i] = 0;
       });
@@ -465,6 +477,12 @@ function down(e) {
     path: tool === 'Polygon select' ? ui.points.slice() : [],
     palette: doc.palette.map(col),
     cover: new Float32Array(p.length),
+    wrap: ui.tiles ? region() : null,
+    // Shading ink: left button or pen goes one step lighter, right button one step darker.
+    ramp:
+      ui.shade && ['Pencil', 'Brush'].includes(tool) && !(ui.mask && current(doc).mask)
+        ? shadeSteps(doc.palette, e.button === 2 ? -1 : 1)
+        : null,
   };
   if (tool !== 'Polygon select') ui.points = [];
   preview(editPixels(doc, p));
@@ -542,7 +560,7 @@ function up(e) {
     return;
   }
   if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
-  let { tool, base, start, prev } = drag;
+  let { tool, base, start, prev, ramp } = drag;
   last = null;
   drag = null;
   if (!base) return;
@@ -551,7 +569,7 @@ function up(e) {
     if (tool === 'Crop' && sel) execute('Crop to selection');
     return;
   }
-  commit(tool, doc, base);
+  commit(ramp ? 'Shade' : tool, doc, base);
   if (start[0] === prev[0] && start[1] === prev[1])
     clickCandidate = { x: start[0], y: start[1], time: Date.now(), after: doc };
 }

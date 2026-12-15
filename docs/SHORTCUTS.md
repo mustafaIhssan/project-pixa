@@ -10,6 +10,7 @@
 | X / D | Swap colors, reset colors |
 | [ / ] | Decrease or increase size |
 | Space drag / Alt click | Pan, sample |
+| Left drag / right drag with Shade on | Shade one step lighter, one step darker |
 | Ctrl+S / Ctrl+Shift+E | Save, export |
 | Ctrl+Z / Ctrl+Shift+Z | Undo, redo |
 | Ctrl+J / Ctrl+D / Ctrl+A | Duplicate, deselect, select all |
