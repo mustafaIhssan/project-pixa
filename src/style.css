@@ -1400,6 +1400,7 @@ button.flip svg {
   background: var(--bg);
 }
 .frames {
+  flex: 1;
   display: flex;
   gap: 3px;
   padding: 2px 8px;
@@ -1520,7 +1521,6 @@ button.flip svg {
   flex-direction: column;
   background: var(--panel);
   border-top: 1px solid var(--stroke);
-  opacity: var(--glass);
   outline: none;
 }
 .tstrip.expanded {
@@ -1559,7 +1559,7 @@ button.flip svg {
   min-height: 44px;
 }
 .tstrip .rowname {
-  width: 124px;
+  width: 150px;
   min-height: 48px;
 }
 .tstrip .rowname button,
@@ -1577,6 +1577,7 @@ button.flip svg {
   bottom: 142px !important;
 }
 .stripped:has(.tstrip.expanded) .quick,
+.stripped:has(.tstrip.expanded) .sliders,
 .stripped:has(.tstrip.expanded) .xfbar {
   display: none;
 }

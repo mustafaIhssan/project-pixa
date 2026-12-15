@@ -214,12 +214,8 @@ function endDrag(e: PointerEvent) {
     if (to !== d.a) moveAnimation(d.a, to);
     return render();
   }
-  const here = at(doc),
-    s: Picked = ui.frames,
-    list =
-      s?.a === d.a && s.list.includes(d.f) && (here.a !== d.a || s.list.includes(here.f))
-        ? selectedFrames()
-        : [d.f],
+  // Dragging a selected frame takes the whole selection, otherwise just that frame.
+  const list = at(doc).a === d.a && selectedFrames().includes(d.f) ? selectedFrames() : [d.f],
     n = list.length;
   if (e.altKey) {
     if (copyFramesTo(list, t.a, t.to, d.a))
@@ -595,7 +591,7 @@ function useRefit(height: number, shown: boolean) {
 export function Timeline() {
   const shown = timelineShown(),
     r = remembered(),
-    h = Math.max(90, Math.min(innerHeight * 0.6, r.h || 170)),
+    h = Math.max(90, Math.min(innerHeight * 0.6, r.h || 196)),
     collapsed = !!r.collapsed;
   useRefit(collapsed ? 0 : h, shown);
   if (!shown) return null;
@@ -645,7 +641,9 @@ export function Strip() {
     { a } = at(doc),
     // A swipe up shows every animation, a swipe down one row again. Taps still reach frames.
     swipe = (e: PointerEvent) => {
-      if ((e.target as Element).closest('button, input, select')) return;
+      const on = e.target as Element;
+      // Expanded, the rows below the controls scroll instead.
+      if (on.closest('button, input, select') || (expanded && !on.closest('.tlhead'))) return;
       const y0 = e.clientY,
         id = e.pointerId,
         move = (m: globalThis.PointerEvent) => {

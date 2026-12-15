@@ -614,6 +614,20 @@ try {
     await p.keyboard.press('o');
     await delay(150);
     assert.equal(await ghostPixels(), 0, 'onion skin off');
+    // Dragging the first frame past the second reorders them in one undo step.
+    const order = () => p.locator('.timeline .cel img').evaluateAll((l) => l.map((i) => i.src)),
+      before = await order(),
+      [c0, c1] = await Promise.all([0, 1].map((i) => p.locator('.timeline .cel').nth(i).boundingBox()));
+    await p.mouse.move(c0.x + c0.width / 2, c0.y + c0.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(c1.x + c1.width * 0.8, c1.y + c1.height / 2, { steps: 5 });
+    await p.mouse.up();
+    await where('2/2');
+    assert.deepEqual(await order(), before.slice().reverse(), 'frames reordered');
+    assert.equal(await settled(), one, 'the shown frame moved with it');
+    await btn('Undo');
+    for (let i = 0; i < 40 && (await order())[0] !== before[0]; i++) await delay(50);
+    assert.deepEqual(await order(), before, 'reorder undone');
     // Preview player: a typed duration is one undo step.
     await btn('Preview');
     const duration = p.locator('.pstrip input').first(),
