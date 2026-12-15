@@ -1,4 +1,5 @@
-// Flattened images of frames for the timeline, onion skins and the Preview player.
+// Flattened images of frames for the timeline, onion skins, the light table and the
+// Preview player.
 //
 // A frame's image depends only on its cels and the layer settings, so it is cached under
 // a key built from cel array identities (committed arrays are never changed in place)
@@ -7,6 +8,7 @@
 import { celId, celOf, currentAnimation, at, showFrame } from './animation';
 import { canvas, compositeApart, type Doc, type Layer } from './engine';
 import { composeGhosts, ghostFrames, type OnionSettings } from './onion';
+import { composeNeighbors, edgePath, lightNeighbors, midpoint, type LightTableSettings } from './lighttable';
 
 const serials = new WeakMap<object, number>();
 let serial = 0;
@@ -132,4 +134,43 @@ export function onionImage(d: Doc, o: OnionSettings): { key: string; image: Imag
     ghostImage = new ImageData(new Uint8ClampedArray(p.buffer), d.w, d.h);
   }
   return { key, image: ghostImage };
+}
+
+export type LightTableView = {
+  key: string;
+  /** The neighbors at half opacity, for the Overlaid mode. */
+  image: ImageData | null;
+  prev: number | null;
+  next: number | null;
+  /** SVG path of the midpoint outline in canvas pixels, or '' for none. */
+  outline: string;
+};
+const NO_LIGHT: LightTableView = { key: '', image: null, prev: null, next: null, outline: '' };
+let lightView = NO_LIGHT;
+/**
+ * The inbetween light table for the current frame: its neighbors in the current animation
+ * and, in the Overlaid mode, their combined image. Composed again only when its key changes.
+ */
+export function lightTable(d: Doc, s: LightTableSettings): LightTableView {
+  const an = d.animations ? currentAnimation(d) : null;
+  if (!s.on || !an) return NO_LIGHT;
+  const { a, f } = at(d),
+    { prev, next } = lightNeighbors(an.frames.length, f, an.direction, an.loop);
+  if (prev == null && next == null) return NO_LIGHT;
+  const key = ['light', d.w, d.h, s.mode, s.outline, prev, next]
+    .concat([prev, next].map((g) => (g == null ? '' : frameKey(d, a, g))))
+    .join('|');
+  if (key !== lightView.key) {
+    const pixels = (g: number | null) => (g == null ? null : framePixels(d, a, g)),
+      p = pixels(prev),
+      n = pixels(next),
+      mid = s.outline && p && n ? midpoint(p, n, d.w, d.h) : null;
+    let image: ImageData | null = null;
+    if (s.mode === 'Overlaid') {
+      const out = composeNeighbors(d.w * d.h, [p, n]);
+      image = new ImageData(new Uint8ClampedArray(out.buffer), d.w, d.h);
+    }
+    lightView = { key, image, prev, next, outline: mid ? edgePath(mid.shape, d.w, d.h) : '' };
+  }
+  return lightView;
 }

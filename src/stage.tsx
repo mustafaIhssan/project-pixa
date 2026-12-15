@@ -15,12 +15,16 @@ import {
   nearest,
   pixels,
   rgb,
+  type Doc,
+  type Layer,
 } from './engine';
-import { at, frameTotal } from './animation';
-import { onionImage } from './framecache';
+import { at, frameTotal, mapFrames, type Cel } from './animation';
+import { frameCanvas, lightTable, onionImage } from './framecache';
+import { lightTableSettings } from './lighttable';
 import { shiftPixels } from './groups';
 import { onionSettings } from './onion';
 import { pausePlayback } from './player';
+import { acrossRange, rangeFrames } from './rangeedit';
 import {
   commit,
   doc,
@@ -98,17 +102,22 @@ let last,
   oldArt,
   shown: any[] = [],
   ghosts: any[] = [];
-// Onion skins sit under the artwork in their own canvas and never reach exports. They are
-// composed again only when the document, the settings or the canvas change.
+// Onion skins, or the overlaid light table, sit under the artwork in their own canvas and
+// never reach exports. They are composed again only when the document, the settings or the
+// canvas change. The light table takes the canvas while it is on.
 function drawOnion() {
   if (!onion) return;
   const raw = ui.opts.onion,
+    light = ui.opts.lightTable,
     off = ui.playing || !!ui.previewImage,
-    inputs = [onion, doc, raw, off, onion.width, onion.height];
+    inputs = [onion, doc, raw, light, off, onion.width, onion.height];
   if (inputs.every((v, i) => v === ghosts[i])) return;
   const o = onionSettings(raw),
-    { key, image } = onionImage(doc, off ? { ...o, on: false } : o),
-    same = inputs.every((v, i) => i === 1 || i === 2 || i === 3 || v === ghosts[i]) && key === ghosts[6];
+    lt = lightTableSettings(light),
+    { key, image } = lt.on
+      ? lightTable(doc, off ? { ...lt, on: false } : lt)
+      : onionImage(doc, off ? { ...o, on: false } : o),
+    same = inputs.every((v, i) => (i >= 1 && i <= 4) || v === ghosts[i]) && key === ghosts[7];
   ghosts = [...inputs, key];
   if (same) return;
   const g = onion.getContext('2d')!;
@@ -413,6 +422,48 @@ function apply(x: number, y: number, pressure: number) {
   drag.prev = [x, y];
   redraw();
 }
+/**
+ * Moves the active layer (its mask while editing one) and any other selected layers by
+ * dx, dy in every selected frame, inside the sheet or isolated cell. m limits the move to
+ * selected pixels. Null when edits apply to the current frame only.
+ */
+function moveAcross(base: Doc, dx: number, dy: number, m: Uint8Array | null, frames?: number[]) {
+  if (!dx && !dy) return null;
+  const w = base.w,
+    mask = ui.mask && !!current(base).mask,
+    ids = [base.active, ...(mask ? [] : (ui.multi || []).filter((id: string) => id !== base.active))],
+    shift = (p: Uint32Array) => {
+      const out = p.slice();
+      shiftPixels(out, p, w, dx, dy, m, inside);
+      return out;
+    },
+    fn = (c: Cel, l: Layer): Cel =>
+      l.id !== base.active || !mask ? { ...c, p: shift(c.p) } : c.mask ? { ...c, mask: shift(c.mask) } : c;
+  return frames ? mapFrames(base, at(base).a, frames, ids, fn) : acrossRange(base, ids, fn);
+}
+/**
+ * Arrow keys with the Move tool move the layer's pixels, or the selected ones with the
+ * selection, by 1 pixel or 10 with Shift. Consecutive nudges are one undo step. With
+ * several frames selected every selected frame moves. False when the key is not a nudge.
+ */
+export function nudgeMove(key: string, big: boolean) {
+  if (ui.tool !== 'Move' || drag || ui.xf || !doc) return false;
+  const n = big ? 10 : 1,
+    [dx, dy] = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] }[key] || [0, 0];
+  if (!dx && !dy) return false;
+  if (!editable()) return true;
+  if (current(doc).locked) {
+    notify('Layer locked');
+    return true;
+  }
+  pausePlayback();
+  const { w, h } = doc,
+    next = moveAcross(doc, dx, dy, sel, rangeFrames() || [at(doc).f])!,
+    // The outline moves with the pixels, keeping only the part still inside.
+    moved = sel && shiftPixels(new Uint32Array(w * h), new Uint32Array(w * h), w, dx, dy, sel, inside);
+  commit('Move', next, doc, moved?.some(Boolean) ? moved : null, 'nudge-move');
+  return true;
+}
 function cancel() {
   ui.xf?.abort();
   if (drag?.base) {
@@ -646,7 +697,8 @@ function up(e) {
   }
   if (ui.xf?.up(e)) return;
   if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
-  let { tool, base, start, prev, ramp } = drag;
+  const g = drag;
+  let { tool, base, start, prev, ramp } = g;
   last = null;
   drag = null;
   if (!base) return;
@@ -655,7 +707,11 @@ function up(e) {
     if (tool === 'Crop' && sel) execute('Crop to selection');
     return;
   }
-  commit(ramp ? 'Shade' : tool, doc, base);
+  // With several frames selected, Move moves the same pixels in each of them. Strokes and
+  // every other tool change the current frame only.
+  const range =
+    tool === 'Move' ? moveAcross(base, prev[0] - start[0], prev[1] - start[1], g.selection) : null;
+  commit(ramp ? 'Shade' : tool, range || doc, base);
   if (start[0] === prev[0] && start[1] === prev[1])
     clickCandidate = { x: start[0], y: start[1], time: Date.now(), after: doc };
 }
@@ -675,6 +731,54 @@ window.addEventListener('blur', () => {
   gesture = null;
   fingers.clear();
 });
+/**
+ * Side by side light table: the neighbors as small panels left and right of the canvas, at
+ * half opacity, at the canvas zoom when there is room and smaller otherwise. They turn and
+ * pan with the canvas and are never artwork.
+ */
+function LightSides({ view, region: [l, t, w, h], z }: { view: any; region: number[]; z: number }) {
+  const gap = 14,
+    room = ((stage?.clientWidth || innerWidth) - w * z) / 2 - gap * 2,
+    k = Math.max(z / 4, Math.min(z, room / w)),
+    pw = w * k,
+    ph = h * k,
+    { a } = at(doc);
+  const panel = (f: number | null, side: -1 | 1) =>
+    f != null && (
+      <figure
+        key={side}
+        style={{ left: side < 0 ? -pw - gap : w * z + gap, top: (h * z - ph) / 2, width: pw }}
+      >
+        <canvas
+          width={w}
+          height={h}
+          style={{ width: pw, height: ph }}
+          ref={(c) => {
+            const src = c && frameCanvas(doc, a, f);
+            if (!c || !src) return;
+            const g = c.getContext('2d')!;
+            g.clearRect(0, 0, w, h);
+            g.drawImage(src, l, t, w, h, 0, 0, w, h);
+          }}
+        />
+        <figcaption>{(side < 0 ? 'Before · ' : 'After · ') + 'frame ' + (f + 1)}</figcaption>
+      </figure>
+    );
+  return (
+    <div
+      className="lightsides"
+      style={{
+        width: w * z,
+        height: h * z,
+        transform:
+          'translate(-50%,-50%) translate(' + ui.ox + 'px,' + ui.oy + 'px) rotate(' + ui.angle + 'deg)',
+      }}
+    >
+      {panel(view.prev, -1)}
+      {panel(view.next, 1)}
+    </div>
+  );
+}
 export function Stage() {
   useLayoutEffect(() => {
     if (!ui.zoom) fit();
@@ -704,7 +808,11 @@ export function Stage() {
     z = ui.zoom,
     s = doc.sheet,
     N = s.rows * s.cols,
-    style = { width: doc.w * z, height: doc.h * z, left: -l * z, top: -t * z };
+    style = { width: doc.w * z, height: doc.h * z, left: -l * z, top: -t * z },
+    // The inbetween light table, hidden while playing or previewing.
+    lt = lightTableSettings(ui.opts.lightTable),
+    light =
+      lt.on && !ui.playing && !ui.previewImage ? lightTable(doc, lt) : lightTable(doc, { ...lt, on: false });
   return (
     <div
       ref={(e) => {
@@ -779,6 +887,17 @@ export function Stage() {
           height={doc.h}
           style={{ ...style, zIndex: -1, visibility: ui.previewImage ? 'hidden' : 'visible' }}
         />
+        {light.outline && (
+          <svg
+            className="midline"
+            viewBox={'0 0 ' + doc.w + ' ' + doc.h}
+            style={style}
+            aria-label="Midpoint outline"
+          >
+            <path d={light.outline} />
+            <path d={light.outline} />
+          </svg>
+        )}
         {(ui.grid || (z >= 14 && !ui.opts.noGrid)) && (
           <div
             className="grid"
@@ -882,6 +1001,9 @@ export function Stage() {
           })}
         <div id="cursor" style={{ display: 'none' }} />
       </div>
+      {lt.on && lt.mode === 'Side by side' && (light.prev != null || light.next != null) && (
+        <LightSides view={light} region={[l, t, w, h]} z={z} />
+      )}
       <TransformBox l={l} t={t} z={z} />
       <SymmetryGuide toDoc={coords} />
       {ui.rulers &&

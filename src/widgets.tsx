@@ -52,6 +52,7 @@ const paths = {
   Onion: 'M1 5h8v10H1zm2 2v6h4V7zM4 3h8v10h-2V5H4zm3-2h8v10h-2V3H7z',
   Blank: 'M1 3h9v2H3v8h8V9h2v6H1zm11-2h2v2h2v2h-2v2h-2V5h-2V3h2z',
   Pin: 'M5 1h6v2h-1v4h1v1h1v2H9v5H7v-5H4V8h1V7h1V3H5z',
+  Light: 'M1 3h5v10H1zM2 4v8h3V4zm8-1h5v10h-5zm1 1v8h3V4zM7 3h2v2H7zm0 4h2v2H7zm0 4h2v2H7z',
 };
 export function I({ n, size = 16 }: { n: string; size?: number }) {
   let key =

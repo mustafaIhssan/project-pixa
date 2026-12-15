@@ -25,8 +25,10 @@ import {
   stepFrame,
   unlinkCels,
 } from './frames';
-import { onionSettings } from './onion';
+import { LIGHT_MODES, lightTableSettings, type LightTableSettings } from './lighttable';
+import { onionSettings, type OnionSettings } from './onion';
 import { pausePlayback, togglePlay } from './player';
+import { rangeEditing } from './rangeedit';
 import { doc, hooks, notify, opt, render, ui } from './session';
 import { fit } from './stage';
 import { B, Check, Choice, I, Num, Range } from './widgets';
@@ -53,6 +55,20 @@ hooks.open.push(() => {
 /** Window → Timeline. */
 export function toggleTimeline() {
   remember({ open: !timelineShown(), collapsed: false });
+}
+
+// ---------------------------------------------------------------------------
+// Onion skin and the light table take turns: turning one on turns the other off.
+
+export function setOnion(patch: Partial<OnionSettings>) {
+  const o = { ...onionSettings(ui.opts.onion), ...patch },
+    lt = lightTableSettings(ui.opts.lightTable);
+  opt(o.on && lt.on ? { onion: o, lightTable: { ...lt, on: false } } : { onion: o });
+}
+export function setLightTable(patch: Partial<LightTableSettings>) {
+  const lt = { ...lightTableSettings(ui.opts.lightTable), ...patch },
+    o = onionSettings(ui.opts.onion);
+  opt(lt.on && o.on ? { lightTable: lt, onion: { ...o, on: false } } : { lightTable: lt });
 }
 
 // ---------------------------------------------------------------------------
@@ -240,6 +256,11 @@ const popAt = (e: { currentTarget: Element }) => {
   return { x: Math.max(4, Math.min(innerWidth - 250, r.left)), y: r.top };
 };
 const popStyle = (p: { x: number; y: number }) => ({ left: p.x, bottom: Math.max(4, innerHeight - p.y + 4) });
+// Keys inside a menu stay there, except Escape, which closes it.
+const menuKeys = (close: () => void) => (e: KeyboardEvent) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') close();
+};
 // Pressing elsewhere or Escape closes a menu.
 function useAway(selector: string, close: () => void) {
   useEffect(() => {
@@ -275,7 +296,7 @@ function RowMenu({ a, x: left, y: top, close }: { a: number; x: number; y: numbe
       className="tlmenu"
       style={popStyle({ x: left, y: top })}
       onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={menuKeys(close)}
     >
       <B on={act(() => (ui.renaming = a))}>Rename</B>
       <B on={act(() => duplicateAnimation(a))}>Duplicate</B>
@@ -454,18 +475,46 @@ function Row({ a, refs, size }: { a: number; refs: Map<string, number>; size: nu
 
 function OnionMenu({ at: p }: { at: { x: number; y: number } }) {
   const o = onionSettings(ui.opts.onion),
-    set = (p: any) => opt({ onion: { ...o, ...p } });
-  useAway('.onionmenu, .onionmore', () => {
+    set = setOnion;
+  const close = () => {
     ui.onionMenu = null;
     render();
-  });
+  };
+  useAway('.onionmenu, .onionmore', close);
   return (
-    <div className="tlmenu onionmenu" style={popStyle(p)} onKeyDown={(e) => e.stopPropagation()}>
+    <div className="tlmenu onionmenu" style={popStyle(p)} onKeyDown={menuKeys(close)}>
       <Check label="Onion skin (O)" value={o.on} on={(on) => set({ on })} />
       <Num label="Frames each side" min={1} max={5} value={o.n} on={(n) => set({ n })} />
       <Range label="Opacity" min={5} max={100} value={o.opacity} on={(opacity) => set({ opacity })} />
       <Check label="Show the loop's first frame on the last" value={o.loop} on={(loop) => set({ loop })} />
       <small>Red: frames before · Blue: frames after</small>
+    </div>
+  );
+}
+
+function LightMenu({ at: p }: { at: { x: number; y: number } }) {
+  const lt = lightTableSettings(ui.opts.lightTable);
+  const close = () => {
+    ui.lightMenu = null;
+    render();
+  };
+  useAway('.lightmenu, .lightmore', close);
+  return (
+    <div className="tlmenu lightmenu" style={popStyle(p)} onKeyDown={menuKeys(close)}>
+      <Check label="Light table (Shift+O)" value={lt.on} on={(on) => setLightTable({ on })} />
+      <label>
+        Show
+        <Choice
+          title="Light table view"
+          value={lt.mode}
+          items={LIGHT_MODES}
+          on={(mode) => setLightTable({ mode })}
+        />
+      </label>
+      <Check label="Midpoint outline" value={lt.outline} on={(outline) => setLightTable({ outline })} />
+      <small>
+        The frames before and after at 50%, as a guide that never changes pixels. It turns onion skin off.
+      </small>
     </div>
   );
 }
@@ -477,6 +526,8 @@ function Bar({ compact = false }) {
     l = current(doc),
     picked = selectedFrames(),
     o = onionSettings(ui.opts.onion),
+    lt = lightTableSettings(ui.opts.lightTable),
+    ranged = rangeEditing(),
     full = budget(doc) !== 'ok';
   return (
     <div className="tlbar">
@@ -523,7 +574,7 @@ function Bar({ compact = false }) {
         </>
       )}
       <div className="divider" />
-      <B n="Onion" tip="Onion skin (O)" active={o.on} on={() => opt({ onion: { ...o, on: !o.on } })} />
+      <B n="Onion" tip="Onion skin (O)" active={o.on} on={() => setOnion({ on: !o.on })} />
       <B
         n="Down"
         cls="onionmore"
@@ -535,6 +586,36 @@ function Bar({ compact = false }) {
         }}
       />
       {ui.onionMenu && <OnionMenu at={ui.onionMenu} />}
+      <B n="Light" tip="Light table (Shift+O)" active={lt.on} on={() => setLightTable({ on: !lt.on })} />
+      <B
+        n="Down"
+        cls="lightmore"
+        tip="Light table settings"
+        active={!!ui.lightMenu}
+        on={(e) => {
+          ui.lightMenu = ui.lightMenu ? null : popAt(e);
+          render();
+        }}
+      />
+      {ui.lightMenu && <LightMenu at={ui.lightMenu} />}
+      {picked.length > 1 && (
+        <B
+          cls="rangeedits"
+          tip={
+            ranged
+              ? 'Move, Offset, Flip and Replace colors change all ' +
+                picked.length +
+                ' selected frames. Drawing changes only the current frame. Click to edit one frame.'
+              : 'Edits change only the current frame. Click to apply Move, Offset, Flip and Replace colors to every selected frame.'
+          }
+          active={ranged}
+          on={() => opt({ rangeEdits: !ranged })}
+        >
+          <small>
+            {ranged ? 'Edits apply to ' + picked.length + ' frames' : 'Edits apply to this frame'}
+          </small>
+        </B>
+      )}
       {!compact && <span />}
       {full && (
         <small className="budget" title="Unique frame pixels. Linked cels count once.">

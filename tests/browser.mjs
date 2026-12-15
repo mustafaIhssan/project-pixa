@@ -744,6 +744,118 @@ try {
     await p.setViewportSize({ width: 1350, height: 820 });
     await shot('timeline');
   }
+  // Edits across frames: with frames 2 and 3 selected by Shift-click, Flip horizontal mirrors
+  // both in one undo step and leaves frame 1. The light table draws the neighbors beside the
+  // artwork without changing it. Runs in its own project, which is closed at the end.
+  {
+    const menu = async (m, t) => {
+      await p.locator('nav').getByText(m, { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    const where = (t) => p.locator('.timeline .where').filter({ hasText: t }).waitFor(),
+      settled = async () => (await delay(120), paint());
+    await btn('New project');
+    await p.locator('select[title=Preset]').selectOption('32 × 32');
+    await p.getByLabel('Columns').fill('1');
+    await click('Create project');
+    await wait('32 × 32 px');
+    await p.getByRole('dialog').waitFor({ state: 'detached' });
+    await p.keyboard.press('b');
+    const art = p.locator('.paper canvas').first(),
+      pixels = () =>
+        art.evaluate((c) =>
+          Array.from(new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer)),
+        ),
+      stroke = async (y) => {
+        // The canvas fits again once the timeline appears, so measure it each time.
+        await delay(120);
+        const r = await art.boundingBox();
+        await p.mouse.move(r.x + r.width * 0.1, r.y + r.height * y);
+        await p.mouse.down();
+        await p.mouse.move(r.x + r.width * 0.3, r.y + r.height * (y + 0.05), { steps: 4 });
+        await p.mouse.up();
+      };
+    // Three frames, each with a stroke on the left at a different height.
+    await stroke(0.2);
+    for (const [y, n] of [
+      [0.5, '2/2'],
+      [0.8, '3/3'],
+    ]) {
+      await menu('Animation', 'New blank frame');
+      await where(n);
+      await stroke(y);
+    }
+    const art3 = await settled(),
+      px3 = await pixels();
+    await p.keyboard.press(',');
+    await where('2/3');
+    const art2 = await settled(),
+      px2 = await pixels();
+    await p.keyboard.press(',');
+    await where('1/3');
+    const art1 = await settled();
+    assert.ok(new Set([art1, art2, art3]).size === 3, 'three distinct frames');
+    const cels = p.locator('.timeline .cel'),
+      thumbs = () => p.locator('.timeline .cel img').evaluateAll((l) => l.map((i) => i.src));
+    await cels.nth(1).click();
+    await where('2/3');
+    await cels.nth(2).click({ modifiers: ['Shift'] });
+    await where('3/3');
+    await wait('Edits apply to 2 frames');
+    await menu('Edit', 'Flip horizontal');
+    await delay(120);
+    const mirrored = (after, before) => after.every((v, i) => v === before[i - (i % 32) + 31 - (i % 32)]);
+    assert.ok(mirrored(await pixels(), px3), 'frame 3 flipped');
+    await p.keyboard.press(',');
+    await where('2/3');
+    await delay(120);
+    assert.ok(mirrored(await pixels(), px2), 'frame 2 flipped');
+    await p.keyboard.press(',');
+    await where('1/3');
+    assert.equal(await settled(), art1, 'frame 1 is unchanged');
+    // One undo restores both frames.
+    await btn('Undo');
+    await where('3/3');
+    assert.equal(await settled(), art3, 'undo restores frame 3');
+    await p.keyboard.press(',');
+    await where('2/3');
+    assert.equal(await settled(), art2, 'undo restores frame 2');
+    // The light table on frame 2 shows frames 1 and 3 but never changes the artwork.
+    const before = await thumbs(),
+      under = () =>
+        p.locator('.paper canvas.onion').evaluate((c) => {
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+          return n;
+        });
+    await p.keyboard.press('Shift+O');
+    await delay(150);
+    assert.ok((await under()) > 0, 'neighbors drawn under the artwork');
+    assert.equal(await paint(), art2, 'the light table is not artwork');
+    await p.getByRole('button', { name: 'Light table settings' }).click();
+    await p.locator('select[title="Light table view"]').selectOption('Side by side');
+    await p.getByLabel('Midpoint outline').check();
+    await p.locator('.lightsides canvas').nth(1).waitFor();
+    await p.locator('svg.midline path').first().waitFor({ state: 'attached' });
+    assert.equal(await under(), 0, 'side by side draws nothing under the artwork');
+    assert.equal(await paint(), art2, 'side panels are not artwork');
+    await shot('lighttable');
+    // Onion skin takes over from the light table.
+    await esc();
+    await p.keyboard.press('o');
+    await p.locator('.lightsides').waitFor({ state: 'detached' });
+    await p.keyboard.press('o');
+    await p.getByRole('button', { name: 'Light table settings' }).click();
+    await p.locator('select[title="Light table view"]').selectOption('Overlaid');
+    await p.getByLabel('Midpoint outline').uncheck();
+    await esc();
+    assert.equal(await paint(), art2);
+    assert.deepEqual(await thumbs(), before, 'frames unchanged');
+    // Close this project; the earlier one opens again on its second frame.
+    await p.locator('.documents .chosen').getByRole('button', { name: 'Close document' }).click();
+    await where('2/2');
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;
