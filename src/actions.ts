@@ -1,3 +1,4 @@
+import { frameTotal, mapCels, materialize } from './animation';
 import {
   blank,
   box,
@@ -11,6 +12,7 @@ import {
   unpack,
 } from './engine';
 import { editLayers } from './groups';
+import { convertAnimationToSheet, convertSheetToAnimation, stepFrame } from './frames';
 import { duplicate, merge, remove } from './layers';
 import { nudgeSelection, selectionCommand } from './selectdialogs';
 import { resampleSaved } from './selection';
@@ -125,6 +127,8 @@ export const menus = {
     'Offset…',
     'Crop to selection',
     'Sprite sheet',
+    'Convert sheet to animation',
+    'Convert animation to sheet',
     'Color mode',
     'Palette Studio',
     'Palette swap',
@@ -172,6 +176,9 @@ export const menus = {
     'Preview',
     'Tiling',
     'Hide panels',
+    // Temporary frame stepping until the timeline arrives.
+    'Previous frame',
+    'Next frame',
   ],
   Window: [
     'Studio',
@@ -188,6 +195,12 @@ export const menus = {
   ],
   Help: ['Quick guide', 'Shortcuts', 'About Pixa'],
 };
+// Commands shown only when they apply.
+export function offered(cmd: string) {
+  if (cmd === 'Convert animation to sheet') return !!doc && frameTotal(doc) > 1;
+  if (cmd === 'Convert sheet to animation') return !doc || frameTotal(doc) === 1;
+  return true;
+}
 export function close() {
   ui.cancelPreview?.();
   set({ modal: '', menu: '', radial: null, hover: null });
@@ -217,16 +230,17 @@ export function transform(sx = 1, sy = 1, angle = 0, dx = 0, dy = 0) {
 export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
   blank('', single(w, h));
   const res = (p: Uint32Array) => resizePixels(p, doc.w, src, w, h);
+  // Every cel of every frame is resized, then the current frame is shown at the new size.
+  const cels = mapCels(doc, (c) => (c.mask ? { p: res(c.p), mask: res(c.mask) } : { p: res(c.p) }));
   commit(
     'Resize',
-    {
-      ...doc,
+    materialize({
+      ...cels,
       w,
       h,
       sheet: single(w, h),
-      layers: doc.layers.map((l) => ({ ...l, p: res(l.p), mask: l.mask && res(l.mask) })),
       selections: resampleSaved(doc.selections, doc.w, doc.h, src, w, h),
-    },
+    }),
     doc,
     null,
   );
@@ -372,6 +386,21 @@ export function run(cmd: string) {
     case 'Transform':
       startTransform();
       break;
+    case 'Convert sheet to animation':
+      if (convertSheetToAnimation()) {
+        const n = doc.animations.length;
+        notify(frameTotal(doc) + ' frames in ' + n + (n === 1 ? ' animation' : ' animations'));
+      }
+      break;
+    case 'Convert animation to sheet':
+      convertAnimationToSheet();
+      break;
+    case 'Next frame':
+    case 'Previous frame': {
+      const { a, f } = stepFrame(cmd === 'Next frame' ? 1 : -1);
+      notify(doc.animations[a].name + ' · frame ' + (f + 1) + ' of ' + doc.animations[a].frames.length);
+      break;
+    }
     case 'Crop to selection':
       if (sel) {
         let b = box(sel, doc.w, doc.h);

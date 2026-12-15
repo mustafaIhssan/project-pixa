@@ -26,6 +26,7 @@ import {
   transformPixels,
   resizePixels,
 } from '../src/engine.ts';
+import { ensureAnimation } from '../src/animation.ts';
 import { strToU8, zipSync } from 'fflate';
 import { encode, decode } from '../src/formats.ts';
 import { encodeHistory } from '../src/history.ts';
@@ -66,8 +67,9 @@ test('native file roundtrip preserves index slots, alpha, masks and variants', (
   for (let indexed of [true, false]) {
     d.indexed = indexed;
     let b = pack(d);
-    if (indexed) assert(unzipSync(b)['0.idx']);
-    assert.deepEqual(unpack(b), d);
+    if (indexed) assert(unzipSync(b)['cels/' + d.layers[0].id + '.idx']);
+    // Version 1 documents gain one animation with one frame.
+    assert.deepEqual(unpack(b), ensureAnimation(d));
   }
   assert.throws(() => unpack(new Uint8Array(8)));
 });

@@ -1,5 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
-import { composite, current, layer, pixels, uid, visible } from './engine';
+import { acrossFrames, duplicateLayer } from './animation';
+import { composite, current, Doc, layer, pixels, uid, visible } from './engine';
+import { setStill } from './frames';
 import { BLENDS, GROUP_BLENDS, groupProps, members, PASS, withGroup } from './groups';
 import {
   active,
@@ -12,6 +14,7 @@ import {
   notify,
   patchLayer,
   redoStack,
+  roomFor,
   sel,
   set,
   snapshot,
@@ -22,15 +25,16 @@ import {
 } from './session';
 import { layerSelection } from './selectdialogs';
 import { B, Check, Choice, I } from './widgets';
+// Duplicates the layer in every frame. With a selection, each frame keeps only the
+// selected pixels.
 export function duplicate() {
-  let l = current(doc);
-  insert({
-    ...l,
-    id: uid(),
-    name: l.name + ' copy',
-    p: sel ? l.p.map((c, i) => (sel[i] ? c : 0)) : l.p.slice(),
-    locked: false,
-  });
+  if (!roomFor()) return;
+  const s = sel;
+  ui.mask = false;
+  commit(
+    'Add layer',
+    duplicateLayer(doc, current(doc).id, {}, s ? (p) => p.map((c, i) => (s[i] ? c : 0)) : undefined),
+  );
 }
 export function remove() {
   const layers = doc.layers.filter((l) => (l.id !== doc.active && !ui.multi?.includes(l.id)) || l.locked);
@@ -52,14 +56,23 @@ export function merge(all = false) {
   if (group.some((l) => l.locked)) return notify('Unlock layers before merging');
   if (!all && group.some((l) => !visible(doc, l))) return notify('Show both layers before merging');
   if (!shown.length) return notify('No visible layers to flatten');
-  let l = layer(all ? 'Flattened' : layers[a].name, 0);
-  // Flatten bakes group blending. Merge down stays inside the lower layer's group.
-  l.p = pixels(composite({ ...doc, variant: -1, layers: shown, groups: all ? doc.groups : undefined }));
-  if (!all && layers[a].group) l.group = layers[a].group;
-  if (all) layers = [...group.filter((x) => !shown.includes(x)), l];
-  else layers.splice(a, n, l);
+  const id = uid(),
+    name = all ? 'Flattened' : layers[a].name;
+  // Each frame merges its own cels, so the merged layer gets one cel per frame.
+  const perFrame = (d: Doc): Doc => {
+    let ls = d.layers.slice(),
+      part = ls.slice(a, a + n),
+      seen = all ? part.filter((l) => visible(d, l)) : part,
+      l = { ...layer(name, 0), id };
+    // Flatten bakes group blending. Merge down stays inside the lower layer's group.
+    l.p = pixels(composite({ ...d, variant: -1, layers: seen, groups: all ? d.groups : undefined }));
+    if (!all && ls[a].group) l.group = ls[a].group;
+    if (all) ls = [...part.filter((x) => !seen.includes(x)), l];
+    else ls.splice(a, n, l);
+    return { ...d, layers: ls, active: id };
+  };
   ui.mask = false;
-  commit('Merge layers', { ...doc, layers, active: l.id });
+  commit('Merge layers', acrossFrames(doc, perFrame));
   if (all && shown.length < group.length) notify('Hidden layers were kept');
 }
 function group() {
@@ -367,6 +380,7 @@ export function LayerProps() {
       </div>
       <Check label="Alpha lock" value={l.alpha} on={(alpha) => patchLayer({ alpha })} />
       <Check label="Clip to base layer" value={l.clip} on={(clip) => patchLayer({ clip })} />
+      <Check label="Same in every frame" value={!!l.still} on={(on) => setStill(l.id, on)} />
       <B
         on={() => {
           ui.mask = !l.mask;

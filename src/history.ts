@@ -1,4 +1,5 @@
 import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { celId, celOf, ensureAnimation, isBlank, materialize, SAFE_ID, type Cel } from './animation.ts';
 import type { Doc } from './engine';
 
 export type Step = { d: Doc; label: string; s: Uint8Array | null };
@@ -40,15 +41,27 @@ export function collect(h: History, budget = BUDGET) {
     }
     return i;
   };
-  const doc = (d: Doc) => ({
-    ...d,
-    layers: d.layers.map(({ p, mask, ...m }) => ({ ...m, p: ref(p), mask: ref(mask) })),
-  });
+  const doc = (d: Doc) => {
+    const out: any = {
+      ...d,
+      layers: d.layers.map(({ p, mask, ...m }) => ({ ...m, p: ref(p), mask: ref(mask) })),
+    };
+    // Cels share arrays with layers and with each other, so each is stored once.
+    if (d.cels)
+      out.cels = Object.fromEntries(
+        Object.entries(d.cels).map(([id, c]) => [id, { p: ref(c.p), mask: ref(c.mask) }]),
+      );
+    return out;
+  };
   const step = (x: Step) => ({ label: x.label, d: doc(x.d), s: ref(x.s) });
   const cost = (x: Step) => {
     let seen = new Set<Pixels>(),
       n = 0;
-    for (let a of [x.s, ...x.d.layers.flatMap((l) => [l.p, l.mask])])
+    for (let a of [
+      x.s,
+      ...x.d.layers.flatMap((l) => [l.p, l.mask]),
+      ...Object.values(x.d.cels || {}).flatMap((c) => [c.p, c.mask]),
+    ])
       if (a && !index.has(a) && !seen.has(a)) {
         seen.add(a);
         n += a.byteLength;
@@ -146,7 +159,7 @@ export function decodeHistory(bytes: Uint8Array): History & { dropped: number } 
     const n = d?.w * d?.h;
     if (!Number.isInteger(n) || n <= 0 || !d.layers?.length || !d.layers.some((l) => l.id === d.active))
       throw Error('Invalid history document');
-    return {
+    const out = {
       ...d,
       layers: d.layers.map(({ p, mask, ...m }) => {
         const l: any = { ...m, p: get(p, 'u32', n) };
@@ -155,6 +168,22 @@ export function decodeHistory(bytes: Uint8Array): History & { dropped: number } 
         return l;
       }),
     };
+    // Histories written before animation have no cels and get one frame.
+    if (d.cels && typeof d.cels === 'object' && Array.isArray(d.animations) && d.animations.length) {
+      const cels: Record<string, Cel> = {};
+      for (const [id, c] of Object.entries<any>(d.cels)) {
+        if (!SAFE_ID.test(id)) continue;
+        const p = get(c?.p, 'u32', n) as Uint32Array;
+        if (!p) throw Error('Invalid history cel');
+        cels[id] = c.mask != null ? { p, mask: get(c.mask, 'u32', n) as Uint32Array } : { p };
+      }
+      out.cels = cels;
+    } else {
+      delete out.animations;
+      delete out.cels;
+      delete out.at;
+    }
+    return materialize(out);
   };
   const step = (x: any): Step => {
     const d = doc(x.d);
@@ -176,10 +205,12 @@ export function buffers(h: History) {
   const set = new Set<ArrayBufferLike>();
   for (let x of [{ d: h.head, s: null }, ...h.undo, ...h.redo, ...h.snapshots]) {
     if (x.s) set.add(x.s.buffer);
-    for (let l of x.d.layers) {
-      set.add(l.p.buffer);
-      if (l.mask) set.add(l.mask.buffer);
-    }
+    for (let a of [
+      ...x.d.layers.flatMap((l) => [l.p, l.mask]),
+      ...Object.values(x.d.cels || {}).flatMap((c) => [c.p, c.mask]),
+    ])
+      // The shared empty-cel array stays with this thread.
+      if (a && !isBlank(a)) set.add(a.buffer);
   }
   return [...set] as ArrayBuffer[];
 }
@@ -203,17 +234,52 @@ function equal(a?: Pixels, b?: Pixels) {
   return true;
 }
 
-/** True when two documents hold the same pixels and project settings. */
+// Animations compared by content: cel ids are replaced by the order they first appear,
+// and animation and frame ids are ignored, so a reopened or converted file still matches.
+function frames(d: Doc) {
+  const order = new Map<string, number>(),
+    cels: Cel[] = [];
+  const shape = d.animations!.map(({ id, frames, ...an }) => ({
+    ...an,
+    frames: frames.map((fr) => {
+      const { id, cels: refs, ...f } = fr;
+      return {
+        ...f,
+        cels: d.layers.map((l) => {
+          const c = celId(fr, l.id),
+            cel = celOf(d, c);
+          if (!cel) return -1;
+          if (!order.has(c)) {
+            order.set(c, cels.length);
+            cels.push(cel);
+          }
+          return order.get(c);
+        }),
+      };
+    }),
+  }));
+  return { shape: stable({ shape, at: d.at || null }), cels };
+}
+
+/** True when two documents hold the same pixels, frames and project settings. */
 export function sameDoc(a: Doc, b: Doc) {
   const pick = (d: Doc) => {
     const o = Object.fromEntries([...fields, ...fields2].map((k) => [k, d[k] ?? null]));
     o.layers = d.layers.map(({ p, mask, ...m }) => m);
     return stable(o);
   };
+  if (
+    a.layers.length !== b.layers.length ||
+    pick(a) !== pick(b) ||
+    !a.layers.every((l, i) => equal(l.p, b.layers[i].p) && equal(l.mask, b.layers[i].mask))
+  )
+    return false;
+  const x = frames(ensureAnimation(a)),
+    y = frames(ensureAnimation(b));
   return (
-    a.layers.length === b.layers.length &&
-    pick(a) === pick(b) &&
-    a.layers.every((l, i) => equal(l.p, b.layers[i].p) && equal(l.mask, b.layers[i].mask))
+    x.shape === y.shape &&
+    x.cels.length === y.cels.length &&
+    x.cels.every((c, i) => equal(c.p, y.cels[i].p) && equal(c.mask, y.cels[i].mask))
   );
 }
 
@@ -225,11 +291,15 @@ export const OUTSIDE = 'Changes outside history';
  * returns to that head. Redo steps cannot follow a different document and are dropped.
  */
 export function reconnect(h: History, opened: Doc) {
-  if (sameDoc(h.head, opened)) return { undo: h.undo, redo: h.redo, snapshots: h.snapshots, bridged: false };
+  // Documents decoded in a worker carry their own empty-cel arrays; showing their frame
+  // again on this thread restores the shared one.
+  const fix = (list: Step[]) => list.map((x) => ({ ...x, d: materialize(x.d) }));
+  if (sameDoc(h.head, opened))
+    return { undo: fix(h.undo), redo: fix(h.redo), snapshots: fix(h.snapshots), bridged: false };
   return {
-    undo: [...h.undo, { label: OUTSIDE, d: h.head, s: null }],
+    undo: fix([...h.undo, { label: OUTSIDE, d: h.head, s: null }]),
     redo: [],
-    snapshots: h.snapshots,
+    snapshots: fix(h.snapshots),
     bridged: true,
   };
 }

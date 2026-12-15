@@ -458,6 +458,41 @@ try {
     await delay(100);
     assert.equal(await paint(), turned);
   }
+  // Animation: a two-cell sheet converts to two frames, frame stepping shows each cell,
+  // and one undo restores the sheet.
+  {
+    const menu = async (m, t) => {
+      await p.locator('nav').getByText(m, { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    const sheetArt = await paint();
+    await menu('Image', 'Sprite sheet');
+    await p.getByText(/^Set sheet layout/).click();
+    await p.getByLabel('Width', { exact: true }).fill('48');
+    await p.getByLabel('Columns', { exact: true }).fill('2');
+    await click('Apply boundaries');
+    await menu('Image', 'Convert sheet to animation');
+    await wait('48 × 96 px');
+    await wait('2 frames in 1 animation');
+    const first = await paint();
+    await menu('View', 'Next frame');
+    await wait('Row 1 · frame 2 of 2');
+    const second = await paint();
+    assert.notEqual(second, first, 'the second frame shows the second cell');
+    await menu('View', 'Previous frame');
+    await wait('Row 1 · frame 1 of 2');
+    assert.equal(await paint(), first, 'back on the first frame');
+    await p.locator('nav').getByText('Image', { exact: true }).click();
+    assert.equal(
+      await p.locator('.dropdown button').filter({ hasText: 'Convert sheet to animation' }).count(),
+      0,
+      'only the reverse conversion is offered',
+    );
+    await esc();
+    await btn('Undo');
+    await wait('96 × 96 px');
+    assert.equal(await paint(), sheetArt, 'undo restores the sheet');
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

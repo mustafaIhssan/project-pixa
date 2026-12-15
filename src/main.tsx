@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { groups, menus, run, shortcuts } from './actions';
+import { groups, menus, offered, run, shortcuts } from './actions';
 import { Picker, Swatches } from './colors';
 import { Dialog } from './dialogs';
 import { Layers } from './layers';
@@ -38,7 +38,7 @@ function Mode() {
 function Dropdown({ items }) {
   return (
     <div className="dropdown">
-      {items.map((t) => (
+      {items.filter(offered).map((t) => (
         <B key={t} on={() => run(t)}>
           {t}
           <span />
