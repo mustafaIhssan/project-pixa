@@ -136,16 +136,23 @@ export function Range({ value, on, min = 0, max = 100, label = '', step = 1 }: a
     </label>
   );
 }
-export function Float({ title, children, close, x = 80, y = 160 }: any) {
+// Dragging and resizing change the element directly. When a gesture ends, onPlace receives the
+// new position or size together with the measured footprint, so callers can remember it.
+export function Float({ title, children, close, x = 80, y = 160, w, h, onPlace, resizable = false }: any) {
+  const done = (f: HTMLElement, p: any) => onPlace?.({ ...p, fw: f.offsetWidth, fh: f.offsetHeight });
   return (
-    <section className="float" style={{ left: x, top: y }}>
+    <section
+      className={'float' + (resizable ? ' sized' : '') + (w ? ' fixed' : '')}
+      style={{ left: x, top: y, width: w, height: h }}
+    >
       <div
         className="handle"
         onPointerDown={(e) => {
           let f = e.currentTarget.parentElement,
             b = f.getBoundingClientRect(),
             x = e.clientX - b.left,
-            y = e.clientY - b.top;
+            y = e.clientY - b.top,
+            from = f.style.left + f.style.top;
           e.currentTarget.setPointerCapture(e.pointerId);
           e.currentTarget.onpointermove = (m) => {
             if (m.buttons) {
@@ -153,12 +160,39 @@ export function Float({ title, children, close, x = 80, y = 160 }: any) {
               f.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - y)) + 'px';
             }
           };
+          e.currentTarget.onpointerup = () => {
+            if (f.style.left + f.style.top !== from)
+              done(f, { x: parseFloat(f.style.left), y: parseFloat(f.style.top) });
+          };
         }}
       >
         {title}
       </div>
       <B cls="x" n="Close" on={close} />
       {children}
+      {resizable && (
+        <div
+          className="grip"
+          title="Resize"
+          onPointerDown={(e) => {
+            let f = e.currentTarget.parentElement,
+              b = f.getBoundingClientRect(),
+              sx = e.clientX,
+              sy = e.clientY;
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            f.classList.add('fixed');
+            e.currentTarget.onpointermove = (m) => {
+              if (m.buttons) {
+                f.style.width = Math.max(160, Math.min(innerWidth - b.left, b.width + m.clientX - sx)) + 'px';
+                f.style.height =
+                  Math.max(120, Math.min(innerHeight - b.top, b.height + m.clientY - sy)) + 'px';
+              }
+            };
+            e.currentTarget.onpointerup = () => done(f, { w: f.offsetWidth, h: f.offsetHeight });
+          }}
+        />
+      )}
     </section>
   );
 }

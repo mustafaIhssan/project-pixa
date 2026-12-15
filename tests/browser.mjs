@@ -403,6 +403,35 @@ try {
     assert.equal(await selected(50, 50), true, 'saved selection loaded');
     assert.equal(await selected(1, 50), false);
   }
+  // --- References: an image and its window position are kept per project and survive a reload.
+  await p.locator('nav').getByText('Window', { exact: true }).click();
+  const chooseRef = p.waitForEvent('filechooser');
+  await p.locator('.dropdown button').filter({ hasText: 'References' }).first().click();
+  await (await chooseRef).setFiles('.tools/Moonfall.png');
+  const refWindow = p.locator('.float').filter({ has: p.locator('.handle', { hasText: 'Reference' }) });
+  await refWindow.locator('img').waitFor();
+  const grab = await refWindow.locator('.handle').boundingBox();
+  await p.mouse.move(grab.x + 20, grab.y + 10);
+  await p.mouse.down();
+  await p.mouse.move(grab.x + 140, grab.y + 70, { steps: 5 });
+  await p.mouse.up();
+  const placed = await refWindow.evaluate((e) => [parseFloat(e.style.left), parseFloat(e.style.top)]);
+  const savedRefs = () =>
+    fs
+      .readdirSync(dir + '/References')
+      .map((n) => dir + '/References/' + n + '/references.json')
+      .filter((f) => fs.existsSync(f))
+      .flatMap((f) => JSON.parse(fs.readFileSync(f, 'utf8')).refs);
+  for (let i = 0; i < 120 && savedRefs()[0]?.x !== placed[0]; i++) await delay(100);
+  assert.deepEqual([savedRefs()[0]?.x, savedRefs()[0]?.y], placed, 'reference saved on the host');
+  await p.reload();
+  await refWindow.locator('img').waitFor();
+  assert.deepEqual(
+    await refWindow.evaluate((e) => [parseFloat(e.style.left), parseFloat(e.style.top)]),
+    placed,
+    'reference restored after reload',
+  );
+  // --- End of references.
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

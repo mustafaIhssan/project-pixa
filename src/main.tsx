@@ -1,9 +1,10 @@
 import { createRoot } from 'react-dom/client';
-import { filePicker, groups, menus, run, shortcuts } from './actions';
+import { groups, menus, run, shortcuts } from './actions';
 import { Picker, Swatches } from './colors';
 import { Dialog } from './dialogs';
-import { hex, rgb } from './engine';
 import { Layers } from './layers';
+import { place, WindowMemory } from './placement';
+import { References } from './references';
 import {
   bind,
   commit,
@@ -91,10 +92,8 @@ function Floats() {
   return (
     <>
       {ui.mini && (
-        <Float title="Preview" close={() => set({ mini: false })}>
-          <div
-            style={{ maxWidth: 330, maxHeight: 330, overflow: 'auto', background: ui.miniBg || '#202026' }}
-          >
+        <Float title="Preview" resizable {...place('Preview')} close={() => set({ mini: false })}>
+          <div className="viewer" style={{ background: ui.miniBg || '#202026' }}>
             <div
               style={{
                 position: 'relative',
@@ -132,52 +131,7 @@ function Floats() {
           </div>
         </Float>
       )}
-      {ui.references &&
-        ui.refs.map((r, i) => (
-          <Float
-            title="Reference"
-            key={r.url + i}
-            x={100 + i * 25}
-            y={120 + i * 20}
-            close={() => set({ refs: ui.refs.filter((a) => a !== r) })}
-          >
-            <div style={{ maxWidth: 300, maxHeight: 320, overflow: 'auto' }}>
-              <img
-                src={r.url}
-                style={{ width: 200 * r.zoom, cursor: 'crosshair' }}
-                onClick={(e) => {
-                  let b = e.currentTarget.getBoundingClientRect();
-                  let [a, c, d] = r.c
-                    .getContext('2d')
-                    .getImageData(
-                      ((e.clientX - b.x) * r.c.width) / b.width,
-                      ((e.clientY - b.y) * r.c.height) / b.height,
-                      1,
-                      1,
-                    ).data;
-                  set({ fg: hex(rgb(a, c, d)) });
-                }}
-              />
-            </div>
-            <div className="row">
-              <B
-                n="Minus"
-                on={() => {
-                  r.zoom = Math.max(0.25, r.zoom - 0.25);
-                  render();
-                }}
-              />
-              <B
-                n="Plus"
-                on={() => {
-                  r.zoom += 0.25;
-                  render();
-                }}
-              />
-              <B on={() => filePicker('Reference')}>Add reference</B>
-            </div>
-          </Float>
-        ))}
+      <References />
       {ui.radial && (
         <div className="cover" onClick={() => set({ radial: null })}>
           <div
@@ -412,8 +366,7 @@ function Touch() {
       <Swatches quick />
       {ui.pop && (
         <Float
-          x={ui.opts.left ? 25 : innerWidth - 310}
-          y={65}
+          {...place(ui.pop === 'layers' ? 'Layers' : 'Color', ui.opts.left ? 25 : innerWidth - 310, 65)}
           title={ui.pop === 'layers' ? 'Layers' : 'Color'}
           close={() => set({ pop: null })}
         >
@@ -526,8 +479,7 @@ function App() {
                   <Float
                     key={k}
                     title={k}
-                    x={90 + 80 * i}
-                    y={130 + i * 80}
+                    {...place(k, 90 + 80 * i, 130 + i * 80)}
                     close={() => opt({ detached: { ...o.detached, [k]: false } })}
                   >
                     <div className="attached">
@@ -538,6 +490,7 @@ function App() {
             )}
         </>
       )}
+      <WindowMemory />
       {ui.modal && <Dialog key={ui.modal} />}
       {ui.toast && <div className="toast">{ui.toast}</div>}
     </main>
