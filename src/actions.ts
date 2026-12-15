@@ -11,6 +11,7 @@ import {
   unpack,
 } from './engine';
 import { duplicate, merge, remove } from './layers';
+import { addReference, toggleReferences } from './references';
 import {
   bitmap,
   commit,
@@ -210,6 +211,7 @@ export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
 }
 export async function read(file: Blob, name: string, as = 'Open') {
   try {
+    if (as === 'Reference') return addReference(file);
     if (/\.pixa$/i.test(name)) {
       let d = unpack(new Uint8Array(await file.arrayBuffer()));
       d.id = uid();
@@ -220,11 +222,6 @@ export async function read(file: Blob, name: string, as = 'Open') {
       return openDoc(decode(new Uint8Array(await file.arrayBuffer()), name));
     }
     let c = await bitmap(file);
-    if (as === 'Reference') {
-      ui.refs.push({ url: c.toDataURL(), c, zoom: 1 });
-      set({ modal: '', references: true });
-      return;
-    }
     if (as === 'Import as layer') {
       imported(c, name);
       modal();
@@ -449,8 +446,7 @@ export function run(cmd: string) {
       ui.radial = [innerWidth / 2, innerHeight / 2];
       break;
     case 'References':
-      if (!ui.refs.length) filePicker('Reference');
-      else ui.references = !ui.references;
+      toggleReferences();
       break;
     default:
       if (cmd) modal(cmd);

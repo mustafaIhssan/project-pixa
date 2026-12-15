@@ -285,6 +285,71 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
       (await fetch(base + 'info', { headers: { origin: 'http://unrelated.invalid' } })).status,
       403,
     );
+    // --- Reference images: written by the editing session, read by any paired device, trashed
+    // with their project. Uses a second project so the assertions above stay independent.
+    const d2 = blank('Refs', single(4, 4)),
+      id2 = d2.id,
+      ref = uid(),
+      stray = uid(),
+      refUrl = (r, token = s) => base + r + (r.includes('?') ? '&' : '?') + 'id=' + id2 + '&session=' + token,
+      refPost = (r, body, token) =>
+        fetch(refUrl(r, token), { method: 'POST', headers: { 'x-pixa': '1' }, body });
+    a.send({ id: id2 });
+    while ((await a.wait('owner', true)).id !== id2);
+    assert.equal((await refPost('reference?ref=' + ref, buf)).status, 409, 'project not saved yet');
+    assert.equal((await refPost('project?name=Refs', pack(d2))).status, 200);
+    assert.equal((await refPost('reference?ref=' + ref, buf, other)).status, 423);
+    assert.equal((await refPost('references?x=1', '{}', other)).status, 423);
+    assert.equal((await refPost('reference?ref=../../evil', buf)).status, 400);
+    assert.equal((await refPost('reference?ref=' + uid(), Buffer.from('not an image'))).status, 400);
+    assert.equal((await refPost('reference?ref=' + uid(), Buffer.alloc(33554433, 0x89))).status, 413);
+    assert.equal((await refPost('reference?ref=' + ref, buf)).status, 200);
+    assert.equal((await refPost('reference?ref=' + stray, buf)).status, 200);
+    const layout = {
+      time: 5,
+      refs: [
+        { id: ref, x: 40, y: 50, w: 300, h: 200, zoom: 2, opacity: 60, visible: false, file: '../x' },
+        { id: '../../x' },
+        { id: uid() },
+      ],
+    };
+    assert.equal((await refPost('references?x=1', JSON.stringify(layout))).status, 200);
+    assert.deepEqual(await (await fetch(base + 'references?id=' + id2)).json(), {
+      format: 1,
+      time: 5,
+      refs: [{ id: ref, x: 40, y: 50, w: 300, h: 200, zoom: 2, opacity: 60, visible: false }],
+    });
+    const image = await fetch(base + 'reference?id=' + id2 + '&ref=' + ref);
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), buf);
+    // Images the manifest leaves out are removed, and traversal never reaches other files.
+    assert.equal((await fetch(base + 'reference?id=' + id2 + '&ref=' + stray)).status, 404);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'References', id2)).sort(), [
+      ref + '.png',
+      'references.json',
+    ]);
+    assert.equal(
+      (await fetch(base + 'reference?id=' + id2 + '&ref=..%2F..%2FSettings%2Fserver')).status,
+      404,
+    );
+    assert.equal((await fetch(base + 'references?id=..%2FSettings')).status, 400);
+    a.send({ id: id2, leave: true });
+    while ((await a.wait('owner', true)).id !== id2);
+    assert.equal((await refPost('trash?x=1', '')).status, 200);
+    assert(!fs.existsSync(path.join(dir, 'References', id2)));
+    const trashed = fs
+      .readdirSync(path.join(dir, 'Trash'))
+      .find((n) => n.startsWith(id2 + '-') && n.endsWith('.references'));
+    assert.ok(trashed, 'references moved to the trash');
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'Trash', trashed)).sort(), [
+      ref + '.png',
+      'references.json',
+    ]);
+    assert.deepEqual(await (await fetch(base + 'references?id=' + id2)).json(), {
+      format: 1,
+      time: 0,
+      refs: [],
+    });
+    // --- End of reference images.
   } finally {
     a?.close();
     b?.close();

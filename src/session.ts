@@ -282,13 +282,17 @@ async function syncLibrary(remote: any) {
   localStorage.pixaLibrary = JSON.stringify(ui.library);
   render();
 }
-const db = new Promise<IDBDatabase>((resolve, reject) => {
-  let req = indexedDB.open('Pixa', 2);
+export const db = new Promise<IDBDatabase>((resolve, reject) => {
+  let req = indexedDB.open('Pixa', 3);
   req.onupgradeneeded = () => {
-    for (const name of ['drafts', 'history'])
+    for (const name of ['drafts', 'history', 'references'])
       if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
   };
-  req.onsuccess = () => resolve(req.result);
+  req.onsuccess = () => {
+    // Let a newer version of Pixa in another tab upgrade the database instead of waiting forever.
+    req.result.onversionchange = () => req.result.close();
+    resolve(req.result);
+  };
   req.onerror = () => reject(req.error);
 });
 async function drafts(id?: string, obj?: any) {
@@ -365,6 +369,10 @@ let socket: WebSocket,
   lastBackup = 0,
   saveChain = Promise.resolve(),
   exportChain = Promise.resolve();
+// The private editing session, needed by workspace modules that write to the host.
+export const sessionId = () => session;
+// Workspace modules follow the open document, for example to restore its reference images.
+export const hooks = { open: [] as ((id: string) => void)[], trash: [] as ((id: string) => void)[] };
 function send(data: any) {
   if (socket?.readyState === 1) socket.send(JSON.stringify(data));
 }
@@ -693,6 +701,7 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
   if (dirtyDoc) dirty();
   else cache(d, false);
   resetHistory(d);
+  for (const f of hooks.open) f(d.id);
   render();
 }
 export async function load(id: string, time = '', force = false) {
@@ -725,6 +734,7 @@ export async function trash(id: string) {
     await api('trash?id=' + id, '');
     await removeDraft(id).catch(() => {});
     await storedHistory(id, undefined, true).catch(() => {});
+    for (const f of hooks.trash) f(id);
     delete localStorage['link_' + id];
     ui.tabs = ui.tabs.filter((t) => t.id !== id);
     ui.projects = ui.projects?.filter((p) => p.id !== id);

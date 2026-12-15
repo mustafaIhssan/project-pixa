@@ -28,6 +28,7 @@
 
 - Undo history and named snapshots are kept after closing or reloading a project and move with it to another device. History → Clear steps forgets them.
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
+- Reference images, with their window position, size, zoom, opacity and visibility, are kept with each project and restored when it opens. Preview, reference and panel windows remember where they were in each layout and stay on screen on smaller displays.
 - Each project keeps its 100 newest backups.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
 

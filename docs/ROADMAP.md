@@ -2,7 +2,7 @@
 
 | Area | Delivered | Remaining limits |
 |---|---|---|
-| Workspace | Gallery, tabs, both layouts, detachable panels, settings, reference images | References and floating window positions are session-only. Dock arrangements use settings. |
+| Workspace | Gallery, tabs, both layouts, detachable panels, settings, reference images kept per project, remembered floating windows | Window positions are per browser. Panel windows size to their content; only Preview and reference windows resize. References sync when a project opens, not live between devices. Dock arrangements use settings. |
 | Drawing | Pixel tools, masks, filled rectangles and ellipses, shape outlines, pressure, gestures, symmetry, gradients and dither | Transform is numeric and nearest-neighbor. Brush stabilization is basic. Complex strokes can be slower at large dimensions. |
 | Layers | Blend modes, nested visibility groups, labels, opacity, effects, clipping, history and snapshots | Group paths organize visibility. Group compositing and group transforms are limited. Undo history and named snapshots survive closing and reopening, within 64 MB of raw pixels for undo and redo steps. |
 | Color | Live counts, scopes, replace, hue shift, named swaps, roles, ramps, nearest matching, filters, shared palettes | Master changes are offered on reopening a project. Palette and brush library edits made offline are device-local. Selection masks represent canvas coordinates. |
