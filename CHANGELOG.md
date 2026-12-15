@@ -27,6 +27,12 @@
 
 ### Added
 
+- Animation foundation: projects hold several named animations of frames with their own durations, direction, loop and pivots. Frames can share linked cels, and Layer properties → Same in every frame keeps one cel throughout each animation. Adding, duplicating, deleting, merging and flattening layers work frame by frame. View → Next frame and Previous frame step through frames until the timeline arrives.
+- PIXA version 2 stores frames and each unique cel once. Version 1 projects open as one animation with one frame. Undo history keeps frames.
+- Image → Convert sheet to animation turns each sprite sheet row into an animation and each cell into a frame. Image → Convert animation to sheet does the reverse.
+- Export → Sprite sheet writes a PNG with one row per animation and one column per frame, plus TexturePacker JSON with frame durations and Aseprite-style frame tags. A linked PNG of a project with several frames writes the whole sheet.
+- Replace colors and Hue shift choose All frames, This animation or This frame. Palette edits, swaps, reduction and color mode changes recolor every frame.
+- Frames above 256 MB of unique pixels show a warning, and above 512 MB adding frames, animations or layers is refused.
 - On-canvas transform with Ctrl+T or Edit → Transform: drag handles to scale (Shift keeps proportions), the round handle or outside the box to rotate (Shift steps by 15°) and inside to move. An options bar takes exact values. Enter or Apply commits one undo step, Esc or Cancel restores.
 - RotSprite rotation keeps pixel art crisp at any angle using only the colors already in the artwork. It is the default for angles other than quarter turns, which stay exact. Nearest is still available.
 - Symmetry drawing guides: Vertical, Horizontal, Quadrant and Radial (2–16 segments), mirrored or rotational. Drag the guide's center and angle handles on the canvas. Copies are pixel exact for axis-aligned mirrors and quarter turns, and apply to Pencil, Brush, Eraser, Line, Rectangle, Ellipse, Polygon and Fill on layers with drawing assist on. Edit → Symmetry options, tool options and Shift+S (Toggle symmetry). Guide settings are saved with the project.

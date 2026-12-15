@@ -1,21 +1,10 @@
 import { strToU8, zipSync } from 'fflate';
 import { useState } from 'react';
 import { filePicker, read, resize, run, transform } from './actions';
-import {
-  blank,
-  canvas,
-  cell,
-  col,
-  composite,
-  counts,
-  current,
-  hex,
-  nearest,
-  pixels,
-  remap,
-  single,
-} from './engine';
+import { colorsIn, frameTotal, mapCels } from './animation';
+import { blank, canvas, cell, col, composite, current, hex, nearest, pixels, remap, single } from './engine';
 import { encodeIndexedPNG } from './png';
+import { spriteSheet } from './spritesheet';
 import {
   api,
   commit,
@@ -371,12 +360,12 @@ export function Geometry() {
   );
 }
 export function Mode() {
+  // Converting to indexed maps the colors of every frame.
   let p = doc.palette.map(col),
-    map = Object.fromEntries(counts(doc.layers).map(({ c }) => [c, hex(nearest(col(c), p))])),
+    map = Object.fromEntries(colorsIn(doc).map(({ c }) => [c, hex(nearest(col(c), p))])),
     next = {
-      ...doc,
+      ...(doc.indexed ? doc : mapCels(doc, (c) => ({ ...c, p: remap(c.p, map) }))),
       indexed: !doc.indexed,
-      layers: doc.indexed ? doc.layers : doc.layers.map((l) => ({ ...l, p: remap(l.p, map) })),
     };
   return (
     <>
@@ -562,6 +551,19 @@ export function Export() {
       else if (['PSD', 'ASEPRITE'].includes(type)) {
         let { encode } = await import('./formats');
         download(new Blob([encode(doc, type)]), name + '.' + type.toLowerCase());
+        if (frameTotal(doc) > 1) notify(type + ' export holds the current frame only');
+      } else if (type === 'Sprite sheet') {
+        // One row per animation and one column per frame, with TexturePacker JSON and frame tags.
+        let { encodePng } = await import('./atlas'),
+          sheet = spriteSheet(doc, (f) => pixels(composite(f)), { name, scale: +scale }),
+          zip = zipSync(
+            {
+              [name + '.png']: encodePng(sheet.pixels, sheet.w, sheet.h),
+              [name + '.json']: strToU8(JSON.stringify(sheet.data, null, 2)),
+            },
+            { level: 0 },
+          );
+        download(new Blob([zip as any]), name + '_sheet.zip');
       } else if (type === 'Metadata')
         download(
           new Blob([
@@ -677,6 +679,7 @@ export function Export() {
             'Variants',
             'Resolutions',
             'Atlas',
+            'Sprite sheet',
             'Palette texture',
             'Metadata',
           ]}
@@ -720,13 +723,32 @@ export function Export() {
           <small>Trims and packs sprites up to 4096 × 4096. ZIP with PNG and TexturePacker JSON.</small>
         </>
       )}
-      {['Sprites', 'Layers', 'Variants', 'PNG', 'PNG (indexed)', 'JPEG', 'WebP', 'Atlas'].includes(type) && (
+      {type === 'Sprite sheet' && (
+        <small>
+          One row per animation and one column per frame. ZIP with PNG and TexturePacker JSON with durations
+          and frame tags.
+        </small>
+      )}
+      {[
+        'Sprites',
+        'Layers',
+        'Variants',
+        'PNG',
+        'PNG (indexed)',
+        'JPEG',
+        'WebP',
+        'Atlas',
+        'Sprite sheet',
+      ].includes(type) && (
         <label>
           Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>
       )}
       {['PSD', 'ASEPRITE'].includes(type) && (
-        <small>Basic RGBA layers only. Use PIXA to preserve masks, effects and variants.</small>
+        <small>
+          Basic RGBA layers of the current frame only. Use PIXA to preserve frames, masks, effects and
+          variants.
+        </small>
       )}
       <div className="row">
         <B on={() => modal('Linked PNG')}>Link PNG</B>

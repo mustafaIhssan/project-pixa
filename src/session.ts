@@ -1,3 +1,14 @@
+import {
+  budget,
+  colorsIn,
+  frameTotal,
+  mapCels,
+  materialize,
+  MAX_BYTES,
+  showFrame,
+  syncFrame,
+  WARN_BYTES,
+} from './animation';
 import { assemble, bytesOf, collect, compress, decodeHistory, peekHistory, reconnect, Step } from './history';
 import {
   canvas,
@@ -15,6 +26,7 @@ import {
   unpack,
 } from './engine';
 import { starter } from './starter';
+import { spriteSheet } from './spritesheet';
 
 export const settings = JSON.parse(localStorage.pixaSettings || '{}');
 export const ui: any = {
@@ -108,6 +120,57 @@ export function active(id: string) {
   if (settled) committed = doc;
   set({ mask: false, multi: [] });
 }
+/**
+ * Shows frame f of animation a. Moving between frames is not an undo step: like choosing
+ * a layer it replaces the document without touching the undo stacks. With persist (the
+ * default) the position is saved with the project; playback passes false and persists
+ * once when it stops. An unfinished preview is dropped.
+ */
+export function goFrame(a: number, f: number, persist = true) {
+  if (!doc) return;
+  const base = committed || doc,
+    next = showFrame(base, a, f);
+  if (next === base && doc === committed) return;
+  doc = committed = next;
+  if (ui.mask && !current(doc).mask) ui.mask = false;
+  ui.hover = null;
+  ui.previewImage = null;
+  if (!persist) {
+    redraw();
+    render();
+    return;
+  }
+  revision++;
+  ui.dirty = true;
+  ui.status = ui.online ? 'Saving…' : 'Offline draft';
+  scheduleDraft();
+  // The stored history head carries the position, so it is rewritten too.
+  historyChanged();
+  if (ui.online && ui.watchers) send({ id: doc.id, preview: thumb(doc, 600) });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => save(), ui.opts.auto * 1000);
+  render();
+  redraw();
+}
+/**
+ * False, with a message, when unique cel pixels exceed the 512 MB budget, so no frames,
+ * animations or layers are added.
+ */
+export function roomFor(d = doc) {
+  if (budget(d) !== 'full') return true;
+  notify(
+    'Frames use over ' +
+      (MAX_BYTES >> 20) +
+      ' MB · use a smaller canvas, delete frames or link cels that repeat',
+  );
+  return false;
+}
+let warnedBudget = '';
+function warnBudget() {
+  if (warnedBudget === doc.id || budget(doc) === 'ok') return;
+  warnedBudget = doc.id;
+  notify('Frames use over ' + (WARN_BYTES >> 20) + ' MB of memory · consider linking cels that repeat');
+}
 export function target(l = current(doc)) {
   return ui.mask && l.mask ? l.mask : l.p;
 }
@@ -135,9 +198,11 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
     preview(committed);
     return;
   }
+  // Edited layer arrays go back into the current frame's cels (see animation.ts).
+  next = syncFrame(next);
   const now = Date.now();
   if (!key || key !== merged.key || now - merged.time > 1500 || !undoStack.length)
-    undoStack.push({ label, d: before, s: sel });
+    undoStack.push({ label, d: syncFrame(before), s: sel });
   merged = { key, time: now };
   redoStack.length = 0;
   while (undoStack.length > Math.max(2, Math.min(150, Math.floor(33554432 / (doc.w * doc.h)))))
@@ -153,6 +218,7 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
   ui.previewImage = null;
   ui.multi = (ui.multi || []).filter((id) => doc.layers.some((l) => l.id === id));
   dirty();
+  warnBudget();
 }
 export function undo(redo = false) {
   if (!editable()) return;
@@ -209,6 +275,8 @@ export function patchLayer(p: Partial<Layer>, label = 'Edit layer', id = doc.act
   commit(label, { ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) }, doc, sel, key);
 }
 export function insert(l = layer('Layer ' + (doc.layers.length + 1), doc.w * doc.h)) {
+  if (!roomFor()) return;
+  // Other frames get an empty cel for the new layer when the commit syncs the frame.
   let layers = doc.layers.slice();
   layers.splice(layers.indexOf(current(doc)) + 1, 0, l);
   ui.mask = false;
@@ -617,7 +685,10 @@ export function publish() {
       let l = ui.link;
       if (doc.id !== d.id || !l || ui.viewer || !ui.online || ui.conflict || ui.blocked) return;
       let q = new URLSearchParams({ ...l, id: d.id, session });
-      let rev = await api('png?' + q, await png(composite(d)));
+      // With more than one frame the linked PNG is the whole sprite sheet.
+      let sheet = frameTotal(d) > 1 && spriteSheet(d, (f) => pixels(composite(f))),
+        image = sheet ? canvas(sheet.w, sheet.h, sheet.pixels) : composite(d);
+      let rev = await api('png?' + q, await png(image));
       l.rev = rev;
       if (l === ui.link) linkTo(l);
     })
@@ -657,6 +728,8 @@ export async function gallery() {
   modal('Gallery');
 }
 export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
+  // Every open document has animations, and its layers show the saved frame.
+  d = materialize(d);
   await saveHistory();
   if (doc && doc.id !== d.id) {
     await flushDraft();
@@ -675,16 +748,13 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
     confirm('Update ' + d.name + ' from linked palette ' + d.master + '?')
   ) {
     let map = retarget(
-      counts(d.layers).map((x) => x.c),
+      colorsIn(d).map((x) => x.c),
       d.palette,
       linked,
       linked.length === d.palette.length,
     );
-    d = {
-      ...d,
-      palette: linked,
-      layers: d.indexed ? d.layers.map((l) => ({ ...l, p: remap(l.p, map) })) : d.layers,
-    };
+    d = { ...d, palette: linked };
+    if (d.indexed) d = mapCels(d, (c) => ({ ...c, p: remap(c.p, map) }));
     dirtyDoc = true;
   }
   committed = doc = d;

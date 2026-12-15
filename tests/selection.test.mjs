@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { blank, pack, single, unpack } from '../src/engine.ts';
+import { ensureAnimation } from '../src/animation.ts';
 import {
   border,
   bounds,
@@ -171,7 +172,7 @@ test('pack and unpack keep valid saved selections', () => {
     { name: 'Left', rle: encode(mask('##..', '##..')) },
     { name: 'Empty', rle: [8] },
   ];
-  assert.deepEqual(unpack(pack(d)), d);
+  assert.deepEqual(unpack(pack(d)), ensureAnimation(d));
   // Files without the field stay valid and do not gain it.
   const plain = blank('Plain', single(4, 2));
   assert.equal('selections' in unpack(pack(plain)), false);

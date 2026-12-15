@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { colorsIn, mapCels, SCOPES, type Scope } from './animation';
 import {
   channels,
   clamp,
@@ -239,6 +240,8 @@ export function Swatches({ quick = false }) {
 export function Replace() {
   const [base] = useState(doc),
     [scope, S] = useState(ui.scope),
+    // Which frames change: All frames, This animation or This frame.
+    [frames, F] = useState<Scope>('All frames'),
     [tol, T] = useState(0),
     [h, H] = useState(0),
     [sat, A] = useState(0),
@@ -258,22 +261,19 @@ export function Replace() {
     };
   }, []);
   useEffect(() => {
-    let map = {};
-    for (let { c } of used(base, scope))
+    let map = {},
+      only = scope === 'Selection' ? sel : null,
+      chosen = (l) => !l.locked && inScope(base, l, scope);
+    for (let { c } of colorsIn(base, (l) => inScope(base, l, scope), frames, only))
       if (match(col(c))) map[c] = mode === 'Replace' ? to : hex(shift(col(c), h, sat / 100, v / 100, abs));
-    let layers = base.layers.map((l) =>
-      !l.locked && inScope(base, l, scope)
-        ? { ...l, p: remap(l.p, map, scope === 'Selection' ? sel : null) }
-        : l,
-    );
+    const next = mapCels(base, (c, l) => (chosen(l) ? { ...c, p: remap(c.p, map, only) } : c), frames);
     preview({
-      ...base,
-      layers,
+      ...next,
       palette: base.indexed
         ? [...new Set([...base.palette, ...(Object.values(map) as string[])])]
         : base.palette,
     });
-  }, [scope, tol, h, sat, v, abs, mode, to]);
+  }, [scope, frames, tol, h, sat, v, abs, mode, to]);
   return (
     <>
       <div className="row">
@@ -281,6 +281,7 @@ export function Replace() {
           <i key={c} className="chip" style={{ background: c }} />
         ))}
         <Choice value={scope} items={scopes} on={S} />
+        <Choice title="Frames" value={frames} items={SCOPES} on={F} />
       </div>
       <Choice value={mode} items={['Replace', 'Hue shift']} on={M} />
       {mode === 'Replace' ? (
@@ -386,18 +387,15 @@ export function Palette() {
     if (p.length) {
       let palette = byIndex ? p : [...new Set(p)],
         map = retarget(
-          counts(doc.layers).map((x) => x.c),
+          colorsIn(doc).map((x) => x.c),
           doc.palette,
           palette,
           byIndex && palette.length === doc.palette.length,
         );
+      // Indexed art in every frame follows the palette.
       commit(
         label,
-        {
-          ...doc,
-          palette,
-          layers: doc.indexed ? doc.layers.map((l) => ({ ...l, p: remap(l.p, map) })) : doc.layers,
-        },
+        { ...(doc.indexed ? mapCels(doc, (c) => ({ ...c, p: remap(c.p, map) })) : doc), palette },
         doc,
         sel,
         key,
@@ -600,11 +598,11 @@ export function Palette() {
       <B
         on={() => {
           if (!p.length) return;
-          let map = Object.fromEntries(sorted.map((c) => [c, hex(nearest(col(c), p.map(col)))]));
+          // Colors of every frame move to the nearest kept color.
+          let map = Object.fromEntries(colorsIn(doc).map(({ c }) => [c, hex(nearest(col(c), p.map(col)))]));
           commit('Reduce colors', {
-            ...doc,
+            ...mapCels(doc, (c, l) => (l.locked ? c : { ...c, p: remap(c.p, map) })),
             palette: p,
-            layers: doc.layers.map((l) => (l.locked ? l : { ...l, p: remap(l.p, map) })),
           });
           modal();
         }}
@@ -639,14 +637,14 @@ export function Swap() {
     let variants = base.variants.slice(),
       i = idx < 0 ? variants.length : idx;
     variants[i] = variant;
+    // Baking recolors every frame.
     commit(
       'Palette variation',
       {
-        ...base,
+        ...(bake ? mapCels(base, (c, l) => (l.locked ? c : { ...c, p: remap(c.p, map) })) : base),
         roles,
         variants,
         variant: bake ? -1 : i,
-        layers: bake ? base.layers.map((l) => (l.locked ? l : { ...l, p: remap(l.p, map) })) : base.layers,
         palette: bake ? base.palette.map((c) => map[c] || c) : base.palette,
       },
       base,
