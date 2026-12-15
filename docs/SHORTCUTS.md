@@ -13,9 +13,11 @@
 | Ctrl+S / Ctrl+Shift+E | Save, export |
 | Ctrl+Z / Ctrl+Shift+Z | Undo, redo |
 | Ctrl+J / Ctrl+D / Ctrl+A | Duplicate, deselect, select all |
-| Ctrl+T / Ctrl+0 | Transform, fit |
-| Ctrl+C / Ctrl+X / Ctrl+V | Internal copy, cut, paste |
+| Ctrl+T or Alt+T / Ctrl+0 | Transform, fit |
+| Ctrl+N or Alt+N | New project |
+| Delete or Backspace | Clear |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, paste in place (Ctrl+V also pastes images from other apps) |
 | Tab / Q / Esc | Hide panels, radial menu, cancel |
 | Arrow keys | Navigate isolated sprite cells |
 
-Command on Apple keyboards substitutes for Ctrl. Some browser or system shortcuts are reserved. Rebind in Edit → Shortcuts or use the menu command.
+Command on Apple keyboards substitutes for Ctrl. Some browser or system shortcuts are reserved: in an ordinary browser tab Ctrl+N and Ctrl+T open browser windows and tabs, so use the Alt alternatives there. Rebind in Edit → Shortcuts or use the menu command. Separate alternative keys with commas, such as `Delete, Backspace`.

@@ -92,6 +92,96 @@ export function mix(a: number, b: number, t: number) {
     f = (i: number) => u[i] * (1 - t) + v[i] * t;
   return rgb(f(0), f(1), f(2), f(3));
 }
+// Reduce alpha by an eraser opacity. Flooring guarantees every pass makes progress,
+// so repeated low-opacity erasing always reaches full transparency.
+export function erase(old: number, opacity: number) {
+  if (opacity >= 1) return 0;
+  const a = Math.floor((old >>> 24) * (1 - opacity));
+  return a ? ((old & 0xffffff) | (a << 24)) >>> 0 : 0;
+}
+// Non-premultiplied source-over for two RGBA pixels.
+export function over(dst: number, src: number) {
+  const sa = (src >>> 24) / 255;
+  if (sa >= 1) return src;
+  if (!sa) return dst;
+  const da = (dst >>> 24) / 255,
+    a = sa + da * (1 - sa),
+    s = channels(src),
+    d = channels(dst),
+    f = (i: number) => (s[i] * sa + d[i] * da * (1 - sa)) / a;
+  return rgb(f(0), f(1), f(2), a * 255);
+}
+// Map every used color when a palette changes. By index keeps slot identity (palette
+// edits and swaps of equal length). Otherwise colors still present stay and the rest
+// move to their nearest new entry, so shortening or reordering never scrambles art.
+export function retarget(used: string[], old: string[], next: string[], byIndex = false) {
+  const key = (s: string) => col(s) & 0xffffff,
+    slots = new Map<number, number>(),
+    n = next.map(col),
+    present = new Set(n.map((c) => c & 0xffffff));
+  old.forEach((s, i) => {
+    if (!slots.has(key(s))) slots.set(key(s), i);
+  });
+  const map: Record<string, string> = {};
+  for (const c of used) {
+    const k = key(c),
+      i = slots.get(k);
+    if (byIndex && i != null && i < next.length) map[c] = hex(col(next[i]));
+    else if (!present.has(k) && n.length) map[c] = hex(nearest(col(c), n));
+  }
+  return map;
+}
+// Exact nearest-neighbor affine transform of the pixels inside box. Destination pixel
+// centers map back to source pixels, so flips and quarter turns never resample.
+export function transformPixels(
+  p: Uint32Array,
+  w: number,
+  h: number,
+  box: number[],
+  sel: Uint8Array | null,
+  clip: number[],
+  sx = 1,
+  sy = 1,
+  angle = 0,
+  dx = 0,
+  dy = 0,
+) {
+  const [x, y, bw, bh] = box,
+    [cl, ct, cw, ch] = clip,
+    rad = (angle * Math.PI) / 180,
+    snap = (v: number) => (Math.abs(v) < 1e-9 ? 0 : Math.abs(Math.abs(v) - 1) < 1e-9 ? Math.sign(v) : v),
+    cos = snap(Math.cos(rad)),
+    sin = snap(Math.sin(rad)),
+    W = Math.max(1, Math.round(Math.abs(bw * sx * cos) + Math.abs(bh * sy * sin))),
+    H = Math.max(1, Math.round(Math.abs(bw * sx * sin) + Math.abs(bh * sy * cos))),
+    ox = Math.round(x + bw / 2 + dx - W / 2),
+    oy = Math.round(y + bh / 2 + dy - H / 2),
+    inClip = (u: number, v: number) => u >= cl && v >= ct && u < cl + cw && v < ct + ch,
+    picked = (i: number) => (!sel || sel[i]) && inClip(i % w, (i / w) | 0),
+    out = p.map((c, i) => (picked(i) ? 0 : c));
+  if (!sx || !sy) return out;
+  for (let Y = Math.max(oy, ct, 0); Y < Math.min(oy + H, ct + ch, h); Y++)
+    for (let X = Math.max(ox, cl, 0); X < Math.min(ox + W, cl + cw, w); X++) {
+      const u = X + 0.5 - (ox + W / 2),
+        v = Y + 0.5 - (oy + H / 2),
+        su = Math.floor(x + bw / 2 + (u * cos + v * sin) / sx),
+        sv = Math.floor(y + bh / 2 + (v * cos - u * sin) / sy);
+      if (su < x || sv < y || su >= x + bw || sv >= y + bh) continue;
+      const j = sv * w + su;
+      if (picked(j) && p[j]) out[Y * w + X] = over(out[Y * w + X], p[j]);
+    }
+  return out;
+}
+// Exact nearest-neighbor resample of src (x, y, w, h) into a w2 x h2 array.
+export function resizePixels(p: Uint32Array, w: number, src: number[], w2: number, h2: number) {
+  const [x, y, sw, sh] = src,
+    out = new Uint32Array(w2 * h2);
+  for (let Y = 0; Y < h2; Y++) {
+    const row = (y + Math.floor(((Y + 0.5) * sh) / h2)) * w;
+    for (let X = 0; X < w2; X++) out[Y * w2 + X] = p[row + x + Math.floor(((X + 0.5) * sw) / w2)];
+  }
+  return out;
+}
 export const basics =
   '231F36 484466 78709E B5A0F5 EDDCFF FFFFFF FFDF91 F9AC69 F77E6E D84C6C B54283 7B3F82 363074 435DC6 4D95EE 75D6FF B9F7EF 6DE3B6 41B883 308178 21455A 352940 85505B B07662 DDA574 FFD5AD C2DB69 83BF55 57914D 35624B'
     .split(' ')
@@ -228,6 +318,38 @@ export function pack(d: Doc) {
   files['project.json'] = strToU8(JSON.stringify({ ...d, palette, layers, format: 1 }));
   return zipSync(files, { level: 1 });
 }
+const array = (v: any) => (Array.isArray(v) ? v : []),
+  record = (v: any) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+// Repair metadata that the editor relies on, so a damaged or hand-edited project
+// opens instead of failing during rendering. Valid fields are left untouched.
+function normalize(d: any) {
+  if (typeof d.name !== 'string') d.name = 'Untitled';
+  if (typeof d.folder !== 'string') d.folder = '';
+  d.hidden = array(d.hidden).filter((g) => typeof g === 'string');
+  d.guides = array(d.guides).filter((g) => Array.isArray(g) && g.length === 2 && g.every(Number.isFinite));
+  d.variants = array(d.variants)
+    .filter((v) => v && typeof v === 'object')
+    .map((v) => ({ ...v, name: String(v.name ?? 'Variation'), map: record(v.map) }));
+  d.roles = record(d.roles);
+  if (!Number.isInteger(d.variant) || d.variant < -1 || d.variant >= d.variants.length) d.variant = -1;
+  d.indexed = !!d.indexed;
+  const ids = new Set();
+  for (const l of d.layers) {
+    if (typeof l.id !== 'string' || ids.has(l.id)) {
+      const fresh = uid();
+      if (l.id === d.active && !ids.has(l.id)) d.active = fresh;
+      l.id = fresh;
+    }
+    ids.add(l.id);
+    if (typeof l.name !== 'string') l.name = 'Layer';
+    if (typeof l.blend !== 'string') l.blend = 'source-over';
+    if (!Number.isFinite(l.opacity)) l.opacity = 100;
+    l.opacity = clamp(l.opacity, 0, 100);
+    if (typeof l.visible !== 'boolean') l.visible = true;
+    if (l.group != null && typeof l.group !== 'string') delete l.group;
+  }
+  if (!d.layers.some((l) => l.id === d.active)) d.active = d.layers.at(-1).id;
+}
 export function unpack(bytes: Uint8Array): Doc {
   let total = 0;
   const files = unzipSync(bytes, {
@@ -237,17 +359,23 @@ export function unpack(bytes: Uint8Array): Doc {
       return true;
     },
   });
+  if (!files['project.json']) throw Error('Unsupported Pixa project');
   let d = JSON.parse(strFromU8(files['project.json']));
   if (
+    !d ||
     d.format !== 1 ||
-    !d.layers?.length ||
+    !Array.isArray(d.layers) ||
+    !d.layers.length ||
+    !d.layers.every((l) => l && typeof l === 'object') ||
     !Array.isArray(d.palette) ||
     !d.palette.length ||
+    !d.palette.every((c) => typeof c === 'string' && /^#[\da-f]{6}$/i.test(c)) ||
     !d.layers.some((l) => l.id === d.active)
   )
     throw Error('Unsupported Pixa project');
   const { w, h } = blank('Check', d.sheet);
   if (w !== d.w || h !== d.h) throw Error('Invalid sheet');
+  normalize(d);
   let palette = d.palette.map(col);
   for (let [i, l] of d.layers.entries()) {
     if (files[i + '.idx'])
@@ -276,13 +404,59 @@ export function canvas(w: number, h: number, p?: Uint32Array) {
 export function pixels(c: HTMLCanvasElement) {
   return new Uint32Array(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data.buffer);
 }
-// Reuse unmasked raster surfaces and restrict stroke updates to the damaged area.
-const surfaces = new Map<string, { p: Uint32Array; c: HTMLCanvasElement }>();
+// Reuse prepared layer surfaces (variant colors and mask applied) and restrict stroke
+// updates to the damaged area. The active layer may change in place during a stroke.
+const surfaces = new Map<
+  string,
+  { p: Uint32Array; mask?: Uint32Array; map?: Record<string, string>; c: HTMLCanvasElement }
+>();
+function surface(
+  l: Layer,
+  w: number,
+  h: number,
+  map: Record<string, string>,
+  active: boolean,
+  damage: number[],
+) {
+  const cached = surfaces.get(l.id),
+    same =
+      cached &&
+      cached.p === l.p &&
+      cached.mask === l.mask &&
+      cached.map === map &&
+      cached.c.width === w &&
+      cached.c.height === h;
+  if (same && !active) return cached.c;
+  if (same && !l.mask && !map) {
+    const [x, y, r, b] = damage;
+    cached.c
+      .getContext('2d')!
+      .putImageData(
+        new ImageData(new Uint8ClampedArray(l.p.buffer as ArrayBuffer), w, h),
+        0,
+        0,
+        x,
+        y,
+        r - x,
+        b - y,
+      );
+    return cached.c;
+  }
+  const c = canvas(w, h, map ? remap(l.p, map) : l.p);
+  if (l.mask) {
+    const g = c.getContext('2d')!;
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(canvas(w, h, l.mask), 0, 0);
+    g.globalCompositeOperation = 'source-over';
+  }
+  surfaces.set(l.id, { p: l.p, mask: l.mask, map, c });
+  return c;
+}
 export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) {
   const { w, h } = d,
     t = target.getContext('2d')!,
     map = d.variants[d.variant]?.map;
-  if (surfaces.size > d.layers.length + 2) surfaces.clear();
+  if (surfaces.size > d.layers.length * 2 + 8) surfaces.clear();
   let [x, y, r, b] = damage || [0, 0, w, h];
   if (damage) {
     t.save();
@@ -295,34 +469,16 @@ export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) 
   for (const l of d.layers) {
     if (!l.clip) base = null;
     if (!visible(d, l)) continue;
-    let c: HTMLCanvasElement;
-    if (map || l.mask || l.clip) c = canvas(w, h, map ? remap(l.p, map) : l.p);
-    else {
-      const cached = surfaces.get(l.id);
-      if (!cached || cached.p !== l.p || cached.c.width !== w || cached.c.height !== h) {
-        c = canvas(w, h, l.p);
-        surfaces.set(l.id, { p: l.p, c });
-      } else {
-        c = cached.c;
-        if (l.id === d.active)
-          c.getContext('2d').putImageData(
-            new ImageData(new Uint8ClampedArray(l.p.buffer as ArrayBuffer), w, h),
-            0,
-            0,
-            x,
-            y,
-            r - x,
-            b - y,
-          );
-      }
-    }
-    let g = c.getContext('2d')!;
-    if (l.mask || l.clip) {
+    let c = surface(l, w, h, map, l.id === d.active, [x, y, r, b]);
+    if (l.clip) {
+      // Clipping consumes a private copy so the cached surface stays reusable.
+      const copy = canvas(w, h),
+        g = copy.getContext('2d')!;
+      g.drawImage(c, 0, 0);
       g.globalCompositeOperation = 'destination-in';
-      if (l.mask) g.drawImage(canvas(w, h, l.mask), 0, 0);
-      if (l.clip) g.drawImage(base || canvas(w, h), 0, 0);
-    }
-    if (!l.clip) base = c;
+      g.drawImage(base || canvas(w, h), 0, 0);
+      c = copy;
+    } else base = c;
     t.save();
     t.globalAlpha = l.opacity / 100;
     t.globalCompositeOperation = l.blend as GlobalCompositeOperation;

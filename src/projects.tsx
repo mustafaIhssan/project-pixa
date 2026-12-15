@@ -16,6 +16,7 @@ import {
   openDoc,
   png,
   publish,
+  trash,
   ui,
   work,
 } from './session';
@@ -177,22 +178,33 @@ export function Gallery() {
               p.name.toLowerCase().includes(filter.toLowerCase()),
           )
           .map((p) => (
-            <button
-              key={p.id}
-              onClick={() => {
-                if (p.id === doc?.id) {
-                  if (!ui.tabs.some((t) => t.id === p.id)) ui.tabs.push(p);
-                  modal();
-                } else load(p.id);
-              }}
-            >
-              <img src={p.thumb} />
-              {p.name}
-              <br />
-              <small>
-                {p.w} × {p.h} · {new Date(p.time).toLocaleDateString()}
-              </small>
-            </button>
+            <div key={p.id} className="project">
+              <button
+                onClick={() => {
+                  if (p.id === doc?.id) {
+                    if (!ui.tabs.some((t) => t.id === p.id)) ui.tabs.push(p);
+                    modal();
+                  } else load(p.id);
+                }}
+              >
+                <img src={p.thumb} />
+                {p.name}
+                <br />
+                <small>
+                  {p.w} × {p.h} · {new Date(p.time).toLocaleDateString()}
+                </small>
+              </button>
+              {ui.online && p.id !== doc?.id && (
+                <B
+                  n="Trash"
+                  cls="trash"
+                  tip={'Move ' + p.name + ' to trash'}
+                  on={() => {
+                    if (confirm('Move ' + p.name + ' to Pixa/Trash on the PC?')) trash(p.id);
+                  }}
+                />
+              )}
+            </div>
           ))}
       </div>
       <h3>PC folders</h3>
@@ -549,12 +561,19 @@ export function Export() {
           ),
           name + '_palettes.png',
         );
-      } else if (['PNG', 'JPEG', 'WebP'].includes(type))
-        download(
-          await png(image(composite(doc), undefined, +scale), 'image/' + type.toLowerCase()),
-          name + '.' + type.toLowerCase(),
-        );
-      else {
+      } else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
+        let out = image(composite(doc), undefined, +scale);
+        if (type === 'JPEG') {
+          // JPEG has no transparency: flatten onto white instead of black.
+          let flat = canvas(out.width, out.height),
+            g = flat.getContext('2d');
+          g.fillStyle = '#FFFFFF';
+          g.fillRect(0, 0, flat.width, flat.height);
+          g.drawImage(out, 0, 0);
+          out = flat;
+        }
+        download(await png(out, 'image/' + type.toLowerCase()), name + '.' + type.toLowerCase());
+      } else {
         async function add(item, c) {
           let n = pattern
             .replaceAll('{name}', name)

@@ -1,4 +1,15 @@
-import { blank, box, canvas, current, pixels, single, uid, unpack } from './engine';
+import {
+  blank,
+  box,
+  current,
+  layer,
+  pixels,
+  resizePixels,
+  single,
+  transformPixels,
+  uid,
+  unpack,
+} from './engine';
 import { duplicate, merge, remove } from './layers';
 import {
   bitmap,
@@ -52,15 +63,16 @@ const binds = {
   'Default colors': 'D',
   Undo: 'Ctrl+Z',
   Redo: 'Ctrl+Shift+Z',
-  'New project': 'Ctrl+N',
+  // Browsers reserve Ctrl+N and Ctrl+T in ordinary tabs, so each has an Alt alternative.
+  'New project': 'Ctrl+N, Alt+N',
   Open: 'Ctrl+O',
   Save: 'Ctrl+S',
   Export: 'Ctrl+Shift+E',
   'Duplicate layer': 'Ctrl+J',
   Deselect: 'Ctrl+D',
   'Select all': 'Ctrl+A',
-  Transform: 'Ctrl+T',
-  Clear: 'Delete',
+  Transform: 'Ctrl+T, Alt+T',
+  Clear: 'Delete, Backspace',
   'Hide panels': 'Tab',
   'Decrease size': '[',
   'Increase size': ']',
@@ -72,6 +84,11 @@ const binds = {
   Grid: "Ctrl+'",
 };
 export const shortcuts = () => ({ ...binds, ...ui.opts.bindings });
+// Bindings may list alternatives separated by commas, such as "Delete, Backspace".
+export const matches = (binding: string, key: string) =>
+  String(binding)
+    .split(',')
+    .some((k) => k.trim() && k.trim().toLowerCase() === key.toLowerCase());
 export const menus = {
   File: [
     'Gallery',
@@ -153,48 +170,28 @@ export function close() {
   ui.cancelPreview?.();
   set({ modal: '', menu: '', radial: null, hover: null });
 }
+// Transforms work on the pixel arrays directly, so translucent colors keep their exact
+// values and quarter turns of odd-by-even areas stay on the pixel grid.
 export function transform(sx = 1, sy = 1, angle = 0, dx = 0, dy = 0) {
-  if (current(doc).locked) return;
-  let [x, y, w, h] = sel ? box(sel, doc.w, doc.h) : region(),
-    out = canvas(doc.w, doc.h),
-    ctx = out.getContext('2d'),
-    p = target(),
-    a = p.map((c, i) => (!sel || sel[i] ? c : 0));
-  let [l, t, r, b] = region();
-  ctx.imageSmoothingEnabled = false;
-  ctx.beginPath();
-  ctx.rect(l, t, r, b);
-  ctx.clip();
-  ctx.drawImage(
-    canvas(
-      doc.w,
-      doc.h,
-      p.map((c, i) => (a[i] ? 0 : c)),
-    ),
-    0,
-    0,
+  if (current(doc).locked) return notify('Layer locked');
+  let v = transformPixels(
+    target(),
+    doc.w,
+    doc.h,
+    sel ? box(sel, doc.w, doc.h) : region(),
+    sel,
+    region(),
+    sx,
+    sy,
+    angle,
+    dx,
+    dy,
   );
-  ctx.translate(x + w / 2 + dx, y + h / 2 + dy);
-  ctx.rotate((angle * Math.PI) / 180);
-  ctx.scale(sx, sy);
-  ctx.drawImage(canvas(doc.w, doc.h, a), x, y, w, h, -w / 2, -h / 2, w, h);
-  let v = pixels(out);
-  if (ui.isolated != null)
-    v.forEach((_, i) => {
-      if (i % doc.w < l || i % doc.w >= l + r || ((i / doc.w) | 0) < t || ((i / doc.w) | 0) >= t + b)
-        v[i] = p[i];
-    });
   commit('Transform', editPixels(doc, v), doc, null);
 }
 export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
   blank('', single(w, h));
-  function res(p) {
-    let c = canvas(w, h),
-      g = c.getContext('2d');
-    g.imageSmoothingEnabled = false;
-    g.drawImage(canvas(doc.w, doc.h, p), src[0], src[1], src[2], src[3], 0, 0, w, h);
-    return pixels(c);
-  }
+  const res = (p: Uint32Array) => resizePixels(p, doc.w, src, w, h);
   commit(
     'Resize',
     {
@@ -253,6 +250,8 @@ function copy() {
   let [x, y, w, h] = sel ? box(sel, doc.w, doc.h) : region(),
     p = target();
   ui.clipboard = {
+    x,
+    y,
     w,
     h,
     data: Array.from({ length: w * h }, (_, i) => {
@@ -306,9 +305,16 @@ export function run(cmd: string) {
       break;
     case 'Paste':
       if (ui.clipboard) {
-        let { data, w, h } = ui.clipboard;
-        imported(canvas(w, h, new Uint32Array(data)), 'Pasted');
-      }
+        // Paste in place, kept inside the canvas, without a lossy canvas round trip.
+        let { data, w, h, x = 0, y = 0 } = ui.clipboard,
+          p = new Uint32Array(doc.w * doc.h);
+        x = Math.max(0, Math.min(x, doc.w - w));
+        y = Math.max(0, Math.min(y, doc.h - h));
+        for (let j = 0; j < h; j++)
+          for (let i = 0; i < w; i++)
+            if (x + i < doc.w && y + j < doc.h) p[(y + j) * doc.w + x + i] = data[j * w + i];
+        insert({ ...layer('Pasted', 0), p });
+      } else notify('Nothing copied yet');
       break;
     case 'Clear':
       if (!current(doc).locked) {
@@ -469,7 +475,8 @@ window.addEventListener('keydown', (e) => {
     (e.altKey ? 'Alt+' : '') +
     (e.shiftKey ? 'Shift+' : '') +
     (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-  let cmd = Object.keys(shortcuts()).find((s) => shortcuts()[s].toLowerCase() === key.toLowerCase());
+  const bound = shortcuts();
+  let cmd = Object.keys(bound).find((s) => matches(bound[s], key));
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
   if (ui.isolated != null && e.key.startsWith('Arrow')) {
     isolate(
@@ -485,14 +492,27 @@ window.addEventListener('keydown', (e) => {
     );
     return;
   }
+  if (cmd === 'Paste') {
+    // Let the browser deliver its paste event so system clipboard images can arrive.
+    // Without one (some browsers skip it outside text fields) use Pixa's clipboard.
+    clearTimeout(pasteTimer);
+    pasteTimer = setTimeout(() => run('Paste'), 120);
+    return;
+  }
   if (cmd) {
     e.preventDefault();
     run(cmd);
   }
 });
+let pasteTimer;
 window.addEventListener('paste', (e) => {
-  let f = e.clipboardData.files[0];
-  if (f && !ui.modal) read(f, f.name, 'Import as layer');
+  if (/INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement)?.tagName)) return;
+  clearTimeout(pasteTimer);
+  if (!doc || ui.modal) return;
+  e.preventDefault();
+  let f = e.clipboardData?.files[0];
+  if (f) read(f, f.name || 'Pasted.png', 'Import as layer');
+  else run('Paste');
 });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {

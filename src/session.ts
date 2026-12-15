@@ -1,4 +1,18 @@
-import { canvas, composite, current, Doc, Layer, layer, pixels, remap, uid, unpack } from './engine';
+import {
+  canvas,
+  composite,
+  counts,
+  current,
+  Doc,
+  Layer,
+  layer,
+  pack,
+  pixels,
+  remap,
+  retarget,
+  uid,
+  unpack,
+} from './engine';
 import { starter } from './starter';
 
 export const settings = JSON.parse(localStorage.pixaSettings || '{}');
@@ -87,7 +101,11 @@ export function preview(d: Doc) {
   render();
 }
 export function active(id: string) {
+  // Choosing a layer is not an edit, but it must not leave doc and committed apart:
+  // several checks treat that difference as an unfinished preview.
+  const settled = doc === committed;
   doc = { ...doc, active: id };
+  if (settled) committed = doc;
   set({ mask: false, multi: [] });
 }
 export function target(l = current(doc)) {
@@ -109,12 +127,18 @@ export function editable() {
   }
   return true;
 }
-export function commit(label: string, next: Doc, before = doc, selection = sel) {
+let merged = { key: '', time: 0 };
+// A key merges consecutive commits from one continuous control (color pickers, typed
+// numbers) into a single undo step instead of flooding the bounded history.
+export function commit(label: string, next: Doc, before = doc, selection = sel, key = '') {
   if (!editable()) {
     preview(committed);
     return;
   }
-  undoStack.push({ label, d: before, s: sel });
+  const now = Date.now();
+  if (!key || key !== merged.key || now - merged.time > 1500 || !undoStack.length)
+    undoStack.push({ label, d: before, s: sel });
+  merged = { key, time: now };
   redoStack.length = 0;
   while (undoStack.length > Math.max(2, Math.min(150, Math.floor(33554432 / (doc.w * doc.h)))))
     undoStack.shift();
@@ -151,8 +175,8 @@ export function undoClick() {
   undo();
   redoStack.length = 0;
 }
-export function patchLayer(p: Partial<Layer>, label = 'Edit layer', id = doc.active) {
-  commit(label, { ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) });
+export function patchLayer(p: Partial<Layer>, label = 'Edit layer', id = doc.active, key = '') {
+  commit(label, { ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) }, doc, sel, key);
 }
 export function insert(l = layer('Layer ' + (doc.layers.length + 1), doc.w * doc.h)) {
   let layers = doc.layers.slice();
@@ -180,8 +204,18 @@ export async function bitmap(blob: Blob) {
   return c;
 }
 export function png(c: HTMLCanvasElement, type = 'image/png') {
+  // Browsers that cannot encode a format silently return PNG data instead.
   return new Promise<Blob>((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(Error('Cannot encode image'))), type, 0.97),
+    c.toBlob(
+      (b) =>
+        !b
+          ? reject(Error('Cannot encode image'))
+          : b.type && b.type !== type
+            ? reject(Error('This browser cannot export ' + type.split('/')[1].toUpperCase()))
+            : resolve(b),
+      type,
+      0.97,
+    ),
   );
 }
 export async function api(route: string, body?: any, raw = false, headers = {}) {
@@ -208,9 +242,32 @@ export async function library(o: any) {
   render();
   try {
     await api('library', JSON.stringify(ui.library));
+    delete localStorage.pixaLibraryPending;
   } catch {
+    localStorage.pixaLibraryPending = '1';
     notify('Library saved on this device');
   }
+}
+// Combine the host library with edits made while offline. Offline entries win by name.
+async function syncLibrary(remote: any) {
+  if (!localStorage.pixaLibraryPending) {
+    ui.library = remote;
+  } else {
+    const mine = JSON.parse(localStorage.pixaLibrary || '{}'),
+      out = { ...remote };
+    for (const [k, v] of Object.entries(mine))
+      out[k] =
+        v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object'
+          ? { ...out[k], ...v }
+          : v;
+    ui.library = out;
+    try {
+      await api('library', JSON.stringify(out));
+      delete localStorage.pixaLibraryPending;
+    } catch {}
+  }
+  localStorage.pixaLibrary = JSON.stringify(ui.library);
+  render();
 }
 const db = new Promise<IDBDatabase>((resolve, reject) => {
   let req = indexedDB.open('Pixa', 1);
@@ -226,9 +283,23 @@ async function drafts(id?: string, obj?: any) {
     r.onerror = () => reject(r.error);
   });
 }
+export async function removeDraft(id: string) {
+  const store = (await db).transaction('drafts', 'readwrite').objectStore('drafts');
+  return new Promise<void>((resolve, reject) => {
+    const r = store.delete(id);
+    r.onsuccess = () => resolve();
+    r.onerror = () => reject(r.error);
+  });
+}
 let worker: Worker;
 const requests = new Map();
-export function work(data: any): Promise<any> {
+function failWorker(error: Error) {
+  for (const r of requests.values()) r.reject(error);
+  requests.clear();
+  worker?.terminate();
+  worker = null;
+}
+function background(data: any): Promise<any> {
   if (!worker) {
     worker = new Worker('/assets/worker.js', { type: 'module' });
     worker.onmessage = (e) => {
@@ -236,6 +307,12 @@ export function work(data: any): Promise<any> {
       requests.get(id)?.[error ? 'reject' : 'resolve'](error || value);
       requests.delete(id);
     };
+    // A worker that fails to load or crashes must not leave saves waiting forever.
+    worker.onerror = (e) => {
+      e.preventDefault();
+      failWorker(Error(e.message || 'Background worker failed'));
+    };
+    worker.onmessageerror = () => failWorker(Error('Background worker message failed'));
   }
   return new Promise((resolve, reject) => {
     let id = uid();
@@ -243,9 +320,19 @@ export function work(data: any): Promise<any> {
     worker.postMessage({ id, ...data });
   });
 }
+export async function work(data: any): Promise<any> {
+  try {
+    return await background(data);
+  } catch {
+    // Fall back to the main thread, which is slower but always completes.
+    return data.d ? pack(data.d) : counts(data.layers, data.sel);
+  }
+}
 let committed: Doc;
 let socket: WebSocket,
   session = '',
+  tag = '',
+  draftTimer,
   saveTimer,
   linkTimer,
   version = '',
@@ -256,10 +343,22 @@ let socket: WebSocket,
 function send(data: any) {
   if (socket?.readyState === 1) socket.send(JSON.stringify(data));
 }
-const cache = (d: Doc, dirty: boolean) =>
-  drafts(d.id, { d, dirty, version, time: Date.now() }).catch(() =>
+const cache = (d: Doc, dirty: boolean) => {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  return drafts(d.id, { d, dirty, version, time: Date.now() }).catch(() =>
     notify('Draft storage unavailable · download a copy'),
   );
+};
+// Copying the whole document into IndexedDB is expensive, so rapid edits share one
+// write. Pending drafts are flushed before switching documents and when hidden.
+function scheduleDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => cache(committed, true), 700);
+}
+function flushDraft() {
+  if (draftTimer && committed) return cache(committed, true);
+}
 export function thumb(d: Doc, max = 96) {
   let w = Math.min(max, d.w),
     h = Math.max(1, Math.round((w * d.h) / d.w));
@@ -280,7 +379,7 @@ function dirty() {
   }
   ui.dirty = true;
   ui.status = ui.online ? 'Saving…' : 'Offline draft';
-  cache(doc, true);
+  scheduleDraft();
   if (ui.online && ui.watchers) send({ id: doc.id, preview: thumb(doc, 600) });
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => save(), ui.opts.auto * 1000);
@@ -289,15 +388,18 @@ function dirty() {
   render();
   redraw();
 }
-export function save(snapshot = false) {
+// force saves even without changes. A backup is written when requested, or when the
+// backup interval has passed; explicit saves add one at most once a minute.
+export function save(force = false, snapshot = false) {
   const d = committed,
     n = revision;
   saveChain = saveChain
     .then(async () => {
-      if (!d || doc.id !== d.id || ui.viewer || !ui.online || ui.blocked || (!ui.dirty && !snapshot)) return;
+      if (!d || doc.id !== d.id || ui.viewer || !ui.online || ui.blocked || (!ui.dirty && !force)) return;
       let data = await work({ d }),
         now = Date.now(),
-        backup = snapshot || now - lastBackup >= ui.opts.backup * 60000;
+        backup =
+          snapshot || now - lastBackup >= ui.opts.backup * 60000 || (force && now - lastBackup >= 60000);
       let q = new URLSearchParams({
         id: d.id,
         name: d.name,
@@ -387,18 +489,28 @@ export function publish() {
   return exportChain;
 }
 export async function gallery() {
+  let listed = false;
   try {
     await refresh();
+    listed = true;
   } catch {}
+  await flushDraft();
   const items = await drafts();
   let projects = new Map(ui.list.map((i) => [i.id, i]));
-  for (let x of items)
+  for (let x of items) {
+    // A clean draft of a project the host no longer lists was moved to the trash.
+    if (listed && !x.dirty && x.version && !projects.has(x.d.id)) {
+      if (x.d.id !== doc?.id) removeDraft(x.d.id).catch(() => {});
+      continue;
+    }
     if (x.dirty || !projects.has(x.d.id)) projects.set(x.d.id, { ...x.d, thumb: thumb(x.d), time: x.time });
+  }
   ui.projects = Array.from(projects.values()).sort((a: any, b: any) => b.time - a.time);
   modal('Gallery');
 }
 export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
   if (doc && doc.id !== d.id) {
+    await flushDraft();
     if (ui.link && ui.dirty) await publish();
     if (ui.dirty) await save();
     clearTimeout(linkTimer);
@@ -411,7 +523,12 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
     JSON.stringify(linked) !== JSON.stringify(d.palette) &&
     confirm('Update ' + d.name + ' from linked palette ' + d.master + '?')
   ) {
-    let map = Object.fromEntries(d.palette.map((c, i) => [c, linked[i % linked.length]]));
+    let map = retarget(
+      counts(d.layers).map((x) => x.c),
+      d.palette,
+      linked,
+      linked.length === d.palette.length,
+    );
     d = {
       ...d,
       palette: linked,
@@ -469,8 +586,25 @@ export async function load(id: string, time = '', force = false) {
     notify(e.message);
   }
 }
-export function fork() {
-  return openDoc({ ...doc, id: uid(), name: doc.name + ' copy' });
+export async function fork() {
+  const original = doc.id,
+    conflicted = ui.blocked;
+  await openDoc({ ...doc, id: uid(), name: doc.name + ' copy' });
+  // The conflicting draft now lives in the copy. Drop the stale draft so the original
+  // project opens from the host instead of conflicting again every time.
+  if (conflicted) await removeDraft(original).catch(() => {});
+}
+export async function trash(id: string) {
+  try {
+    await api('trash?id=' + id, '');
+    await removeDraft(id).catch(() => {});
+    delete localStorage['link_' + id];
+    ui.tabs = ui.tabs.filter((t) => t.id !== id);
+    ui.projects = ui.projects?.filter((p) => p.id !== id);
+    notify('Moved to Pixa/Trash on the PC');
+  } catch (e) {
+    notify(e.message);
+  }
 }
 async function connect() {
   socket = new WebSocket(location.origin.replace('http', 'ws') + '/live');
@@ -478,6 +612,7 @@ async function connect() {
     let m = JSON.parse(e.data);
     if (m.session) {
       session = m.session;
+      tag = m.tag;
       ui.online = true;
       if (doc) {
         let id = doc.id;
@@ -508,8 +643,12 @@ async function connect() {
       return;
     }
     if (m.library) {
-      set({ library: await api('library') });
-      localStorage.pixaLibrary = JSON.stringify(ui.library);
+      await syncLibrary(await api('library'));
+      return;
+    }
+    if (m.trashed) {
+      if (ui.projects) ui.projects = ui.projects.filter((p) => p.id !== m.id);
+      render();
       return;
     }
     if (!doc || m.id !== doc.id) return;
@@ -527,16 +666,21 @@ async function connect() {
       return;
     }
     if ('owner' in m) {
-      if (m.owner === session && ui.viewer && !ui.dirty) {
-        await load(m.id, '', true);
-      }
-      ui.viewer = !!m.owner && m.owner !== session;
+      const mine = m.owner === tag,
+        gained = mine && ui.viewer;
+      if (gained && !ui.dirty) await load(m.id, '', true);
+      ui.viewer = !!m.owner && !mine;
       if (!m.owner) send({ id: doc.id });
       if (!ui.viewer) ui.previewImage = null;
+      // Edits kept while watching are saved as soon as control arrives.
+      if (gained && ui.dirty && doc.id === m.id) {
+        save();
+        if (ui.link) publish();
+      }
       render();
     }
     if (m.preview && ui.viewer) set({ previewImage: m.preview });
-    if (m.rev && m.by !== session) {
+    if (m.rev && m.by !== tag) {
       if (ui.dirty) {
         ui.blocked = true;
         modal('Project conflict');
@@ -568,7 +712,7 @@ export async function start() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   try {
     await refresh();
-    ui.library = await api('library');
+    await syncLibrary(await api('library'));
     ui.online = true;
   } catch (e) {
     if (e.status === 401) return;
@@ -581,9 +725,12 @@ export async function start() {
   } else if (!doc) await openDoc(starter());
   if (ui.opts.gallery) gallery();
 }
-window.addEventListener('beforeunload', () => {
+window.addEventListener('pagehide', () => {
+  flushDraft();
   if (ui.dirty) save();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && ui.dirty) save();
+  if (!document.hidden) return;
+  flushDraft();
+  if (ui.dirty) save();
 });

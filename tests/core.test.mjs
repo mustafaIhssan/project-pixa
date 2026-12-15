@@ -20,7 +20,13 @@ import {
   flood,
   remap,
   cell,
+  erase,
+  over,
+  retarget,
+  transformPixels,
+  resizePixels,
 } from '../src/engine.ts';
+import { strToU8, zipSync } from 'fflate';
 import { encode, decode } from '../src/formats.ts';
 test('sheet dimensions and bounds', () => {
   const d = blank('Tiny', { ...single(8, 8), cols: 10 });
@@ -71,6 +77,101 @@ test('Aseprite first frame roundtrip', () => {
   assert.equal(b.length, new DataView(b.buffer).getUint32(0, true));
   assert.deepEqual(decode(b, 'A.ase').layers[0].p, d.layers[0].p);
 });
+test('PSD layer records are stored bottom to top and read back in order', () => {
+  let d = blank('P', single(2, 2));
+  d.layers[0].name = 'Bottom';
+  d.layers.push({ ...d.layers[0], id: uid(), name: 'Top', p: new Uint32Array(4).fill(0xff0000ff) });
+  let b = encode(d, 'PSD', new Uint32Array(4)),
+    v = new DataView(b.buffer),
+    record = 26 + 4 + 4 + 4 + 4 + 2,
+    extra = record + 16 + 2 + 6 * 4 + 12,
+    nameAt = extra + 4 + 4 + 4;
+  assert.equal(v.getInt16(record - 2), -2);
+  assert.equal(String.fromCharCode(...b.subarray(nameAt + 1, nameAt + 1 + b[nameAt])), 'Bottom');
+  let back = decode(b, 'P.psd');
+  assert.deepEqual(
+    back.layers.map((l) => l.name),
+    ['Bottom', 'Top'],
+  );
+  assert.equal(back.layers[1].p[0], 0xff0000ff);
+});
+test('eraser always reaches transparency and over blends unpremultiplied', () => {
+  for (let o of [0.05, 0.1, 0.25, 0.5]) {
+    let a = rgb(10, 20, 30),
+      n = 0;
+    while (a && n < 500) {
+      a = erase(a, o);
+      n++;
+    }
+    assert.equal(a, 0, 'opacity ' + o);
+  }
+  assert.equal(erase(rgb(1, 2, 3), 1), 0);
+  assert.equal(over(rgb(0, 0, 0), rgb(255, 0, 0)), rgb(255, 0, 0));
+  assert.equal(over(rgb(0, 0, 255), 0), rgb(0, 0, 255));
+  assert.equal(over(0, rgb(9, 8, 7, 40)), rgb(9, 8, 7, 40));
+});
+test('palette changes never scramble indexed colors', () => {
+  let old = ['#000000', '#FFFFFF', '#FF0000'];
+  // Extracting fewer colors keeps those still present.
+  assert.deepEqual(retarget(['#FF0000', '#000000'], old, ['#FF0000', '#000000']), {});
+  // Removed colors move to their nearest remaining entry.
+  assert.deepEqual(retarget(['#FFFFFF'], old, ['#000000', '#EEEEEE']), { '#FFFFFF': '#EEEEEE' });
+  // Editing a slot maps by index and leaves the other slots alone.
+  assert.deepEqual(retarget(['#FFFFFF', '#000000'], old, ['#000000', '#00FF00', '#FF0000'], true), {
+    '#FFFFFF': '#00FF00',
+    '#000000': '#000000',
+  });
+});
+test('transforms and resizes copy exact pixels', () => {
+  let p = Uint32Array.from({ length: 6 }, (_, i) => rgb(i * 40, 0, 0, 77 + i)),
+    all = [0, 0, 3, 2];
+  // Flip keeps translucent values exactly.
+  assert.deepEqual([...transformPixels(p, 3, 2, all, null, all, -1)], [p[2], p[1], p[0], p[5], p[4], p[3]]);
+  // A quarter turn of a 3x2 selection inside 4x4 lands on the grid without loss.
+  let q = new Uint32Array(16);
+  [1, 2, 3, 4, 5, 6].forEach((v, i) => (q[((i / 3) | 0) * 4 + (i % 3)] = rgb(v, 0, 0)));
+  let sel = Uint8Array.from(q, (v) => (v ? 1 : 0)),
+    r = transformPixels(q, 4, 4, [0, 0, 3, 2], sel, [0, 0, 4, 4], 1, 1, 90);
+  assert.deepEqual(
+    [...r]
+      .filter(Boolean)
+      .map((v) => v & 255)
+      .sort(),
+    [1, 2, 3, 4, 5, 6],
+  );
+  assert.deepEqual([...resizePixels(p, 3, [0, 0, 3, 2], 6, 4)].slice(0, 6), [
+    p[0],
+    p[0],
+    p[1],
+    p[1],
+    p[2],
+    p[2],
+  ]);
+});
+test('damaged project metadata is repaired on open', () => {
+  let d = blank('M', single(1, 1)),
+    { p, ...meta } = d.layers[0],
+    json = {
+      ...d,
+      layers: [{ ...meta, opacity: 'x', visible: 1 }],
+      hidden: null,
+      guides: 'no',
+      variants: 5,
+      variant: 3,
+      format: 1,
+    };
+  delete json.roles;
+  let back = unpack(
+    zipSync({ 'project.json': strToU8(JSON.stringify(json)), '0.rgba': new Uint8Array(p.buffer) }),
+  );
+  assert.deepEqual(back.hidden, []);
+  assert.deepEqual(back.guides, []);
+  assert.deepEqual(back.variants, []);
+  assert.equal(back.variant, -1);
+  assert.deepEqual(back.roles, {});
+  assert.equal(back.layers[0].opacity, 100);
+  assert.equal(back.layers[0].visible, true);
+});
 test('server revisions, handoff, backup, linked PNG conflict and origin checks', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixa-test-'));
   process.env.PIXA_HOME = dir;
@@ -90,7 +191,7 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
       return {
         send: (o) => ws.send(JSON.stringify(o)),
         close: () => ws.close(),
-        wait: (key) =>
+        wait: (key, whole = false) =>
           new Promise((res, rej) => {
             let timeout = setTimeout(() => rej(Error('Missing ' + key)), 2500);
             function poll() {
@@ -98,7 +199,8 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
               if (i >= 0) {
                 clearTimeout(timeout);
                 waiters.splice(waiters.indexOf(poll), 1);
-                res(events.splice(i, 1)[0][key]);
+                let event = events.splice(i, 1)[0];
+                res(whole ? event : event[key]);
               }
             }
             waiters.push(poll);
@@ -110,13 +212,15 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
       id = d.id;
     a = connect();
     b = connect();
-    let s = await a.wait('session'),
-      other = await b.wait('session');
+    let { session: s, tag: tagA } = await a.wait('session', true),
+      { session: other, tag: tagB } = await b.wait('session', true);
+    assert.notEqual(tagA, s);
     a.send({ id });
-    assert.equal(await a.wait('owner'), s);
+    assert.equal(await a.wait('owner'), tagA);
     await b.wait('owner');
     b.send({ id });
-    assert.equal(await b.wait('owner'), s);
+    // Other clients see the owner's public tag, never its private session ID.
+    assert.equal(await b.wait('owner'), tagA);
     assert(await a.wait('watch'));
     await a.wait('owner');
     a.send({ id, preview: 'test' });
@@ -131,12 +235,23 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
     let rev = await (await post('project?name=Test')).json();
     assert.equal((await post('project?name=Test')).status, 409);
     b.send({ id, take: true });
-    assert.equal(await a.wait('request'), other);
-    a.send({ id, grant: other });
-    assert.equal(await b.wait('owner'), other);
+    assert.equal(await a.wait('request'), tagB);
+    a.send({ id, grant: tagB });
+    assert.equal(await b.wait('owner'), tagB);
+    assert.equal((await post('project?name=Test&rev=' + rev, s)).status, 423);
     d.layers[0].p[1] = 0xffffffff;
     assert.equal((await post('project?name=Test&backup=1&rev=' + rev, other)).status, 200);
     assert.equal((await (await fetch(base + 'backups?id=' + id)).json()).length, 1);
+    // Old backups beyond the retention limit are pruned, newest first kept.
+    for (let i = 0; i < 105; i++)
+      fs.writeFileSync(path.join(dir, 'Backups', id + '-' + (1000 + i) + '.pixa'), 'old');
+    rev = await (
+      await post('project?name=Test&rev=' + (await (await fetch(base + 'list')).json())[0].rev, other)
+    ).json();
+    assert.equal((await post('project?name=Test&backup=1&rev=' + rev, other)).status, 200);
+    let kept = await (await fetch(base + 'backups?id=' + id)).json();
+    assert.equal(kept.length, 100);
+    assert(!kept.includes('1000'));
     let buf = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
       'base64',
@@ -147,6 +262,13 @@ test('server revisions, handoff, backup, linked PNG conflict and origin checks',
     assert.equal((await post(png + '&rev=' + hash, other, buf)).status, 409);
     assert.equal(fs.readFileSync(path.join(dir, 'Exports', 'asset.png'), 'utf8'), 'external');
     assert.equal((await post('png?dir=0&name=../asset.png', other, buf)).status, 400);
+    // Trash refuses projects that are open and moves closed ones aside.
+    assert.equal((await post('trash?x=1', other)).status, 423);
+    b.send({ id, leave: true });
+    await a.wait('owner');
+    assert.equal((await post('trash?x=1', other)).status, 200);
+    assert(!fs.existsSync(path.join(dir, 'Projects', id + '.pixa')));
+    assert.equal(fs.readdirSync(path.join(dir, 'Trash')).length, 2);
     assert.equal(
       (await fetch(base + 'info', { headers: { origin: 'http://unrelated.invalid' } })).status,
       403,

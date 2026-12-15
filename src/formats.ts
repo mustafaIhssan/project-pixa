@@ -102,7 +102,7 @@ const psd = [
   'colr',
   'lum ',
 ];
-function encodePSD(d: Doc) {
+function encodePSD(d: Doc, merged?: Uint32Array) {
   let header = new Writer().text('8BPS').num(1).pad(6).num(4).word(d.h).word(d.w).num(8).num(3).pad(8);
   let info = new Writer().num(-d.layers.length),
     data = new Writer();
@@ -112,7 +112,8 @@ function encodePSD(d: Doc) {
       out.bytes(Uint8Array.from(p, (v) => v >>> (k * 8)));
     }
   }
-  for (const l of d.layers.slice().reverse()) {
+  // Photoshop stores layer records bottom to top, the same order as Pixa.
+  for (const l of d.layers) {
     info.pad(8).word(d.h).word(d.w).num(4);
     for (let i of [-1, 0, 1, 2]) info.num(i).word(2 + l.p.length);
     let title = strToU8(l.name).slice(0, 255),
@@ -140,7 +141,7 @@ function encodePSD(d: Doc) {
     .bytes(info.done())
     .pad(4)
     .num(0);
-  planes(pixels(composite(d)), header);
+  planes(merged || pixels(composite(d)), header);
   return header.done();
 }
 function decodePSD(b: Uint8Array, name: string) {
@@ -240,7 +241,7 @@ function decodePSD(b: Uint8Array, name: string) {
     }
     for (let m of meta) {
       readPlanes(m.l, m.ids, m.x, m.y, m.cw, m.ch, m.lengths);
-      d.layers.unshift(m.l);
+      d.layers.push(m.l);
     }
     d.active = d.layers.at(-1).id;
   } else {
@@ -376,4 +377,6 @@ function decodeASE(b: Uint8Array, name: string) {
 }
 export const decode = (b: Uint8Array, name: string) =>
   /\.psd$/i.test(name) ? decodePSD(b, name) : decodeASE(b, name);
-export const encode = (d: Doc, type: string) => (type === 'PSD' ? encodePSD(d) : encodeASE(d));
+// merged lets callers without a DOM supply the flattened image for PSD output.
+export const encode = (d: Doc, type: string, merged?: Uint32Array) =>
+  type === 'PSD' ? encodePSD(d, merged) : encodeASE(d);

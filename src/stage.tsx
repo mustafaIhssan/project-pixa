@@ -6,6 +6,7 @@ import {
   col,
   composite,
   current,
+  erase,
   flood,
   hex,
   line,
@@ -82,7 +83,39 @@ export function redraw() {
       draw();
     });
 }
-let last, oldArt;
+let last,
+  oldArt,
+  shown: any[] = [];
+// Selection, color highlight and mask overlays are built as one image and only when
+// their inputs change, instead of one fillRect per pixel on every frame.
+function drawOverlay() {
+  let { w, h } = doc,
+    mask = ui.mask ? current(doc).mask : null,
+    key = [overlay, sel, ui.hover, mask, ui.hover ? doc.layers : null, w, h];
+  // Mask strokes edit the mask array in place, so redraw while one is in progress.
+  if (key.every((v, i) => v === shown[i]) && !(drag && mask)) return;
+  shown = key;
+  let g = overlay.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  if (!sel && !ui.hover && !mask) return;
+  let out = new Uint32Array(w * h),
+    match = ui.hover ? col(ui.hover) & 0xffffff : null,
+    hit: Uint8Array;
+  if (ui.hover) {
+    hit = new Uint8Array(w * h);
+    for (let l of doc.layers)
+      for (let i = 0; i < l.p.length; i++) if (l.p[i] >>> 24 && (l.p[i] & 0xffffff) === match) hit[i] = 1;
+  }
+  const tint = rgb(182, 160, 255, 84),
+    dim = rgb(10, 10, 20, 166),
+    red = rgb(255, 64, 116, 136);
+  for (let i = 0; i < out.length; i++) {
+    if (hit && !hit[i]) out[i] = dim;
+    else if (sel?.[i]) out[i] = tint;
+    if (mask && !mask[i]) out[i] = red;
+  }
+  g.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), w, h), 0, 0);
+}
 function draw() {
   if (!art || !doc) return;
   if (last !== doc || drag || oldArt !== art) {
@@ -91,28 +124,8 @@ function draw() {
     last = doc;
     oldArt = art;
   }
-  let g = overlay.getContext('2d'),
-    { w, h } = doc;
-  g.clearRect(0, 0, w, h);
-  if (sel || ui.hover) {
-    let match = ui.hover ? col(ui.hover) & 0xffffff : null;
-    g.fillStyle = 'rgba(182,160,255,.33)';
-    if (sel) for (let i = 0; i < sel.length; i++) if (sel[i]) g.fillRect(i % w, (i / w) | 0, 1, 1);
-    if (ui.hover) {
-      g.fillStyle = 'rgba(10,10,20,.65)';
-      g.fillRect(0, 0, w, h);
-      for (let l of doc.layers)
-        l.p.forEach((v, i) => {
-          if (v >>> 24 && (v & 0xffffff) === match) g.clearRect(i % w, (i / w) | 0, 1, 1);
-        });
-    }
-  }
-  if (ui.mask && current(doc).mask) {
-    g.fillStyle = '#ff407488';
-    current(doc).mask.forEach((v, i) => {
-      if (!v) g.fillRect(i % w, (i / w) | 0, 1, 1);
-    });
-  }
+  let { w, h } = doc;
+  drawOverlay();
   let mini = document.querySelector<HTMLCanvasElement>('#mini');
   if (mini) {
     let ctx = mini.getContext('2d');
@@ -149,6 +162,10 @@ function apply(x: number, y: number, pressure: number) {
     let i = y * w + x,
       old = original[i];
     if ((sel && !sel[i]) || (L.alpha && !(old >>> 24))) return;
+    // Within one stroke each pixel keeps its strongest coverage. Overlapping dabs
+    // never fade earlier, stronger dabs (soft brushes, pressure, low opacity).
+    if (opacity < drag.cover[i]) return;
+    drag.cover[i] = opacity;
     if (['Pencil', 'Eraser', 'Brush'].includes(tool)) {
       let a = drag.damage || (drag.damage = [x, y, x + 1, y + 1]);
       a[0] = Math.min(x - 2, a[0]);
@@ -157,8 +174,7 @@ function apply(x: number, y: number, pressure: number) {
       a[3] = Math.max(y + 3, a[3]);
     }
     if (tool === 'Eraser') {
-      if (!L.alpha)
-        p[i] = opacity >= 1 ? 0 : (old & 0xffffff) | (Math.round((old >>> 24) * (1 - opacity)) << 24);
+      if (!L.alpha) p[i] = erase(old, opacity);
       return;
     }
     if (ui.mask) v = 0xffffffff;
@@ -204,20 +220,31 @@ function apply(x: number, y: number, pressure: number) {
     rw = Math.abs(x - a),
     rh = Math.abs(y - b);
   if (['Marquee', 'Oval select', 'Lasso', 'Polygon select', 'Crop'].includes(tool)) {
-    let m = canvas(w, h),
-      g = m.getContext('2d');
-    g.fillStyle = 'white';
     if (tool === 'Lasso' || tool === 'Polygon select') {
+      let m = canvas(w, h),
+        g = m.getContext('2d');
+      g.fillStyle = 'white';
       path.push([x, y]);
       for (let [u, v] of path) g.lineTo(u + 0.5, v + 0.5);
       g.closePath();
       g.fill();
-    } else if (tool === 'Oval select') {
-      g.beginPath();
-      g.ellipse(left + (rw + 1) / 2, top + (rh + 1) / 2, (rw + 1) / 2, (rh + 1) / 2, 0, 0, 7);
-      g.fill();
-    } else g.fillRect(left, top, rw + 1, rh + 1);
-    select(Uint8Array.from(pixels(m), (v, i) => (inside(i % w, (i / w) | 0) && v >>> 24 > 120 ? 1 : 0)));
+      select(Uint8Array.from(pixels(m), (v, i) => (inside(i % w, (i / w) | 0) && v >>> 24 > 120 ? 1 : 0)));
+      return;
+    }
+    // Rectangles and ovals are computed directly, without an offscreen canvas per move.
+    let m = new Uint8Array(w * h),
+      cx = left + (rw + 1) / 2,
+      cy = top + (rh + 1) / 2,
+      ax = (rw + 1) / 2,
+      ay = (rh + 1) / 2;
+    for (let v = Math.max(0, top); v <= Math.min(h - 1, top + rh); v++)
+      for (let u = Math.max(0, left); u <= Math.min(w - 1, left + rw); u++)
+        if (
+          inside(u, v) &&
+          (tool !== 'Oval select' || ((u + 0.5 - cx) / ax) ** 2 + ((v + 0.5 - cy) / ay) ** 2 <= 1)
+        )
+          m[v * w + u] = 1;
+    select(m);
     return;
   }
   if (['Pencil', 'Brush', 'Eraser'].includes(tool)) {
@@ -236,13 +263,18 @@ function apply(x: number, y: number, pressure: number) {
       ) {
         let i = z[1] * w + z[0];
         p[i] = original[i];
+        drag.cover[i] = 0;
         path.pop();
       }
       stamp(u, v);
       path.push([u, v]);
     });
   } else {
+    // A fill depends only on its start point, so it runs once per gesture.
+    if (['Fill', 'Wand', 'Select color'].includes(tool) && drag.filled) return;
+    drag.filled = true;
     p.set(original);
+    drag.cover.fill(0);
     if (tool === 'Fill' || tool === 'Wand' || tool === 'Select color') {
       let m = flood(
         original,
@@ -409,7 +441,10 @@ function down(e) {
   clickCandidate = null;
   if (tool === 'Eyedropper') return pick(a, b);
   if (!editable()) return;
-  if (current(doc).locked && !['Marquee', 'Lasso', 'Oval select', 'Wand', 'Select color'].includes(tool))
+  if (
+    current(doc).locked &&
+    !['Marquee', 'Lasso', 'Oval select', 'Polygon select', 'Wand', 'Select color', 'Crop'].includes(tool)
+  )
     return notify('Layer locked');
   if (tool === 'Polygon select') {
     ui.points = [...(ui.points || []), [a, b]];
@@ -429,6 +464,7 @@ function down(e) {
     c: col(e.button === 2 ? ui.bg : ui.fg),
     path: tool === 'Polygon select' ? ui.points.slice() : [],
     palette: doc.palette.map(col),
+    cover: new Float32Array(p.length),
   };
   if (tool !== 'Polygon select') ui.points = [];
   preview(editPixels(doc, p));
