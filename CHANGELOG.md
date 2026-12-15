@@ -35,6 +35,7 @@
 - Palette Studio imports and exports GIMP .gpl, JASC .pal, .hex, Adobe .ase swatches, PNG strips and JSON, and reads palettes from images.
 - Export → PNG (indexed) writes 8-bit palette PNGs that keep palette slot order for palette-swap shaders. Batch exports can write indexed PNGs too.
 - Pixel tools: with View → Tiling on, strokes, shapes and fills wrap across the sheet or isolated cell edges. Image → Offset… shifts layers with wraparound. Shade ink for Pencil and Brush steps colors along palette ramps. Layer → Outline… draws an inside or outside outline.
+- Group layers have their own opacity and blend mode. Pass through keeps today's rendering; other settings blend the group as one image. Clicking a group header selects its layers, so Move, Transform, flips and rotation apply to the whole group in one undo step.
 
 ### Performance
 

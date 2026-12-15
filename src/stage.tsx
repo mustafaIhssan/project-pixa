@@ -8,6 +8,7 @@ import {
   current,
   erase,
   flood,
+  forget,
   hex,
   line,
   mix,
@@ -15,6 +16,7 @@ import {
   pixels,
   rgb,
 } from './engine';
+import { shiftPixels } from './groups';
 import {
   commit,
   doc,
@@ -310,20 +312,14 @@ function apply(x: number, y: number, pressure: number) {
     if (tool === 'Move') {
       let dx = x - a,
         dy = y - b,
-        m = drag.selection;
-      original.forEach((v, i) => {
-        if ((!m || m[i]) && inside(i % w, (i / w) | 0)) p[i] = 0;
-      });
-      let next = m && new Uint8Array(m.length);
-      original.forEach((v, i) => {
-        let u = i % w,
-          t = (i / w) | 0,
-          j = i + dx + dy * w;
-        if ((!m || m[i]) && inside(u, t) && inside(u + dx, t + dy)) {
-          if (v) p[j] = v;
-          if (next) next[j] = 1;
-        }
-      });
+        m = drag.selection,
+        next = shiftPixels(p, original, w, dx, dy, m, inside);
+      // The other layers of a selected group or multi-selection move along.
+      for (const e of drag.extra) {
+        e.p.set(e.original);
+        shiftPixels(e.p, e.original, w, dx, dy, m, inside);
+        forget(e.id);
+      }
       if (next) select(next);
     }
     if (tool === 'Gradient') {
@@ -485,7 +481,18 @@ function down(e) {
         : null,
   };
   if (tool !== 'Polygon select') ui.points = [];
-  preview(editPixels(doc, p));
+  drag.extra =
+    tool === 'Move' && !ui.mask
+      ? doc.layers
+          .filter((l) => l.id !== doc.active && !l.locked && ui.multi?.includes(l.id))
+          .map((l) => ({ id: l.id, original: l.p, p: l.p.slice() }))
+      : [];
+  const moving = new Map<string, Uint32Array>(drag.extra.map((e) => [e.id, e.p])),
+    next = editPixels(doc, p);
+  preview({
+    ...next,
+    layers: next.layers.map((l) => (moving.has(l.id) ? { ...l, p: moving.get(l.id) } : l)),
+  });
   apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
 }
 function move(e) {
