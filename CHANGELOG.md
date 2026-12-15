@@ -29,6 +29,7 @@
 
 - On-canvas transform with Ctrl+T or Edit → Transform: drag handles to scale (Shift keeps proportions), the round handle or outside the box to rotate (Shift steps by 15°) and inside to move. An options bar takes exact values. Enter or Apply commits one undo step, Esc or Cancel restores.
 - RotSprite rotation keeps pixel art crisp at any angle using only the colors already in the artwork. It is the default for angles other than quarter turns, which stay exact. Nearest is still available.
+- Symmetry drawing guides: Vertical, Horizontal, Quadrant and Radial (2–16 segments), mirrored or rotational. Drag the guide's center and angle handles on the canvas. Copies are pixel exact for axis-aligned mirrors and quarter turns, and apply to Pencil, Brush, Eraser, Line, Rectangle, Ellipse, Polygon and Fill on layers with drawing assist on. Edit → Symmetry options, tool options and Shift+S (Toggle symmetry). Guide settings are saved with the project.
 - Undo history and named snapshots are kept after closing or reloading a project and move with it to another device. History → Clear steps forgets them.
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Reference images, with their window position, size, zoom, opacity and visibility, are kept with each project and restored when it opens. Preview, reference and panel windows remember where they were in each layout and stay on screen on smaller displays.

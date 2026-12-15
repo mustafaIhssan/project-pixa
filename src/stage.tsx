@@ -32,6 +32,8 @@ import {
   ui,
   undoClick,
 } from './session';
+import { mirror } from './symmetry';
+import { SymmetryGuide } from './symmetryguide';
 import { shade, shadeSteps, wrap, wrapFlood } from './tools';
 import { TransformBox } from './transformbox';
 export let execute: (cmd: string) => void;
@@ -54,7 +56,7 @@ export function fit() {
     s = Math.min((stage.clientWidth - 64) / w, (stage.clientHeight - 60) / h);
   set({ ox: 0, oy: 0, angle: 0, zoom: s >= 1 ? Math.floor(s) : Math.max(0.025, s) });
 }
-function coords(x, y) {
+export function coords(x, y) {
   let b = stage.getBoundingClientRect(),
     u = x - b.x - b.width / 2 - ui.ox,
     v = y - b.y - b.height / 2 - ui.oy,
@@ -161,9 +163,18 @@ function apply(x: number, y: number, pressure: number) {
     L = current(base);
   const size = clamp(Math.round(ui.size * (ui.pressureSize ? pressure : 1)), 1, 256),
     alpha = (ui.opacity / 100) * (ui.pressureOpacity ? pressure : 1);
-  const paint = (x, y, v = c, opacity = alpha) => {
-    // Tiling wraps strokes, shapes and brush footprints within the sheet or isolated cell.
+  // A pixel and its symmetry copies. Tiling wraps strokes, shapes and brush footprints
+  // within the sheet or isolated cell, before and after mirroring.
+  const spots = (x: number, y: number) => {
     if (drag.wrap) [x, y] = wrap(x, y, drag.wrap);
+    if (!drag.sym) return [[x, y]];
+    const out = drag.sym(x, y, drag.wrap ? null : [0, 0, w, h]);
+    return drag.wrap ? out.map(([u, v]) => wrap(u, v, drag.wrap)) : out;
+  };
+  const paint = (x, y, v = c, opacity = alpha) => {
+    for (const [u, t] of spots(x, y)) put(u, t, v, opacity);
+  };
+  const put = (x, y, v, opacity) => {
     if (!inside(x, y)) return;
     let i = y * w + x,
       old = original[i];
@@ -218,14 +229,7 @@ function apply(x: number, y: number, pressure: number) {
         paint(u, v, c, alpha * (ui.stroke === 'Soft' ? 1 - r : 1));
       }
   }
-  function stamp(x, y) {
-    brush(x, y);
-    const u = (ui.axisX ?? w) * 1 - x - 1,
-      v = (ui.axisY ?? h) * 1 - y - 1;
-    if (['X', 'Both'].includes(ui.axis)) brush(u, y);
-    if (['Y', 'Both'].includes(ui.axis)) brush(x, v);
-    if (ui.axis === 'Both') brush(u, v);
-  }
+  const stamp = brush;
   let left = Math.min(a, x),
     top = Math.min(b, y),
     rw = Math.abs(x - a),
@@ -272,10 +276,13 @@ function apply(x: number, y: number, pressure: number) {
         Math.abs(q[0] - z[0]) + Math.abs(q[1] - z[1]) === 1 &&
         Math.abs(z[0] - u) + Math.abs(z[1] - v) === 1
       ) {
-        let [zx, zy] = drag.wrap ? wrap(z[0], z[1], drag.wrap) : z,
-          i = zy * w + zx;
-        p[i] = original[i];
-        drag.cover[i] = 0;
+        // The corner pixel goes back to its original color in every symmetry copy.
+        for (const [zx, zy] of spots(z[0], z[1])) {
+          if (!inside(zx, zy)) continue;
+          const i = zy * w + zx;
+          p[i] = original[i];
+          drag.cover[i] = 0;
+        }
         path.pop();
       }
       stamp(u, v);
@@ -288,7 +295,7 @@ function apply(x: number, y: number, pressure: number) {
     p.set(original);
     drag.cover.fill(0);
     if (tool === 'Fill' || tool === 'Wand' || tool === 'Select color') {
-      let m =
+      const fill = (a: number, b: number) =>
         tool === 'Fill' && drag.wrap && !ui.global
           ? wrapFlood(original, w, drag.wrap, b * w + a, ui.tol, sel)
           : flood(
@@ -299,6 +306,11 @@ function apply(x: number, y: number, pressure: number) {
               ui.global || tool === 'Select color',
               tool === 'Fill' ? sel : null,
             );
+      // With symmetry, a fill starts from the start point and each of its mirrored copies.
+      let m = fill(a, b);
+      if (tool === 'Fill' && drag.sym)
+        for (const [u, t] of spots(a, b).slice(1))
+          if (inside(u, t) && !m[t * w + u]) fill(u, t).forEach((v, i) => v && (m[i] = 1));
       m.forEach((v, i) => {
         if (v && !inside(i % w, (i / w) | 0)) m[i] = 0;
       });
@@ -307,7 +319,7 @@ function apply(x: number, y: number, pressure: number) {
         return;
       }
       m.forEach((v, i) => {
-        if (v) paint(i % w, (i / w) | 0);
+        if (v) put(i % w, (i / w) | 0, c, alpha);
       });
     }
     if (tool === 'Move') {
@@ -483,6 +495,13 @@ function down(e) {
     ramp:
       ui.shade && ['Pencil', 'Brush'].includes(tool) && !(ui.mask && current(doc).mask)
         ? shadeSteps(doc.palette, e.button === 2 ? -1 : 1)
+        : null,
+    // Symmetry copies, for layers with drawing assist on.
+    sym:
+      doc.symmetry?.on &&
+      current(doc).assist &&
+      ['Pencil', 'Brush', 'Eraser', 'Line', 'Rectangle', 'Ellipse', 'Polygon', 'Fill'].includes(tool)
+        ? mirror(doc.symmetry, region())
         : null,
   };
   if (tool !== 'Polygon select') ui.points = [];
@@ -801,6 +820,7 @@ export function Stage() {
         <div id="cursor" style={{ display: 'none' }} />
       </div>
       <TransformBox l={l} t={t} z={z} />
+      <SymmetryGuide toDoc={coords} />
       {ui.rulers &&
         [w, h].map((n, i) => {
           let step = 2 ** Math.ceil(Math.log2(48 / z));

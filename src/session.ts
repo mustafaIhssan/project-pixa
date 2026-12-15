@@ -31,7 +31,6 @@ export const ui: any = {
   sort: 'Frequency',
   chosen: [],
   tol: 0,
-  axis: 'Off',
   stroke: 'Square',
   spacing: 1,
   smooth: 0,
@@ -166,7 +165,8 @@ export function undo(redo = false) {
     ui.zoom = 0;
     ui.isolated = null;
   }
-  doc = x.d;
+  // The drawing guide is not part of history, so undo and redo keep the current one.
+  doc = x.d.symmetry === doc.symmetry ? x.d : { ...x.d, symmetry: doc.symmetry };
   sel = x.s;
   ui.mask = false;
   ui.last = (redo ? 'Redo ' : 'Undo ') + x.label;
@@ -187,6 +187,23 @@ export function clearSteps() {
   ui.historyDropped = 0;
   historyChanged();
   render();
+}
+// Document settings kept outside undo history, such as the drawing guide. They are
+// saved with the project like an edit but add no undo step.
+export function keep(patch: Partial<Doc>) {
+  if (!editable()) return;
+  const settled = doc === committed;
+  doc = { ...doc, ...patch };
+  committed = settled ? doc : { ...committed, ...patch };
+  revision++;
+  ui.dirty = true;
+  ui.status = ui.online ? 'Saving…' : 'Offline draft';
+  scheduleDraft();
+  historyChanged();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => save(), ui.opts.auto * 1000);
+  render();
+  redraw();
 }
 export function patchLayer(p: Partial<Layer>, label = 'Edit layer', id = doc.active, key = '') {
   commit(label, { ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) }, doc, sel, key);
