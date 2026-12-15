@@ -176,13 +176,15 @@ test('damaged project metadata is repaired on open', () => {
 test('server revisions, handoff, backup, linked PNG conflict and origin checks', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixa-test-'));
   process.env.PIXA_HOME = dir;
-  process.env.PORT = '4280';
+  // PIXA_TEST_PORT lets parallel checkouts run server tests side by side.
+  const port = process.env.PIXA_TEST_PORT || '4280';
+  process.env.PORT = port;
   const { shutdown } = await import('../server.mjs');
   let a, b;
   try {
-    const base = 'http://127.0.0.1:4280/api/';
+    const base = 'http://127.0.0.1:' + port + '/api/';
     function connect() {
-      const ws = new WebSocket('ws://127.0.0.1:4280/live'),
+      const ws = new WebSocket('ws://127.0.0.1:' + port + '/live'),
         events = [],
         waiters = [];
       ws.on('message', (m) => {

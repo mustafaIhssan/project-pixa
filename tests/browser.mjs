@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pixa-check-'));
 process.env.PIXA_HOME = dir;
-process.env.PORT = '4277';
+// PIXA_TEST_PORT lets parallel checkouts run browser checks side by side.
+const port = process.env.PIXA_TEST_PORT || '4277';
+process.env.PORT = port;
 await import('../server.mjs');
 const require = createRequire(import.meta.url);
 const pw = process.env.PIXA_PLAYWRIGHT ? require(process.env.PIXA_PLAYWRIGHT) : require('playwright');
@@ -20,7 +22,7 @@ try {
     child = spawn(
       process.env.PIXA_CHROME,
       [
-        '--remote-debugging-port=9228',
+        '--remote-debugging-port=' + (+port + 4951),
         '--remote-debugging-address=127.0.0.1',
         '--disable-gpu',
         '--js-flags=--jitless',
@@ -39,7 +41,7 @@ try {
       { stdio: 'inherit', windowsHide: true },
     );
     await delay(1000);
-    b = await pw.chromium.connectOverCDP('http://127.0.0.1:9228');
+    b = await pw.chromium.connectOverCDP('http://127.0.0.1:' + (+port + 4951));
     p = b.contexts()[0].pages()[0];
   } else {
     b = await pw.chromium.launch();
@@ -66,7 +68,7 @@ try {
       .first()
       .evaluate((c) => c.toDataURL());
   const shot = (n) => p.screenshot({ path: '.tools/' + n + '.png' });
-  await p.goto('http://127.0.0.1:4277');
+  await p.goto('http://127.0.0.1:' + port);
   await wait('Saved');
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await shot('shot');
