@@ -233,6 +233,28 @@ try {
     .waitFor();
   await p.context().setOffline(false);
   await p.waitForTimeout(3550);
+  // On-canvas transform: Ctrl+T shows handles, the rotation handle previews and Enter
+  // commits a single undo step.
+  const unturned = await paint();
+  await p.keyboard.press('Control+t');
+  await p.locator('.xfbox rect').first().waitFor();
+  assert.equal(await p.locator('.xfbox rect').count(), 8, 'scale handles');
+  const spin = await p.locator('.xfbox circle').boundingBox();
+  await p.mouse.move(spin.x + spin.width / 2, spin.y + spin.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(spin.x + 140, spin.y + 90, { steps: 5 });
+  await p.mouse.up();
+  await p.keyboard.press('Enter');
+  await p.locator('.xfbox').waitFor({ state: 'detached' });
+  await delay(100);
+  const turned = await paint();
+  assert.notEqual(turned, unturned);
+  await btn('Undo');
+  await delay(100);
+  assert.equal(await paint(), unturned, 'transform is one undo step');
+  await btn('Redo');
+  await delay(100);
+  assert.equal(await paint(), turned);
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

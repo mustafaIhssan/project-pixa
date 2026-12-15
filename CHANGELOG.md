@@ -26,6 +26,8 @@
 
 ### Added
 
+- On-canvas transform with Ctrl+T or Edit → Transform: drag handles to scale (Shift keeps proportions), the round handle or outside the box to rotate (Shift steps by 15°) and inside to move. An options bar takes exact values. Enter or Apply commits one undo step, Esc or Cancel restores.
+- RotSprite rotation keeps pixel art crisp at any angle using only the colors already in the artwork. It is the default for angles other than quarter turns, which stay exact. Nearest is still available.
 - Undo history and named snapshots are kept after closing or reloading a project and move with it to another device. History → Clear steps forgets them.
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
 - Each project keeps its 100 newest backups.

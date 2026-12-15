@@ -1143,3 +1143,55 @@ footer code {
     font-size: 11px;
   }
 }
+.xfbox {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  z-index: 4;
+}
+.xfbox svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.xfbox polygon,
+.xfbox line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 1px #000c);
+}
+.xfbox rect,
+.xfbox circle {
+  fill: #fff;
+  stroke: #1b1b21;
+  stroke-width: 1.5;
+}
+.xfbar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  max-width: 96%;
+  padding: 5px 10px;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  box-shadow: 0 12px 38px #09081266;
+}
+.xfbar label {
+  color: var(--text);
+}
+.xfbar input[type='number'] {
+  height: 26px;
+  width: 58px;
+}

@@ -30,6 +30,7 @@ import {
   ui,
   undoClick,
 } from './session';
+import { TransformBox } from './transformbox';
 export let execute: (cmd: string) => void;
 export function commands(fn) {
   execute = fn;
@@ -368,6 +369,7 @@ function apply(x: number, y: number, pressure: number) {
   redraw();
 }
 function cancel() {
+  ui.xf?.abort();
   if (drag?.base) {
     preview(drag.base);
     select(drag.selection);
@@ -401,6 +403,9 @@ function down(e) {
       return;
     }
   }
+  // The transform box takes presses, except those that pan the view.
+  if (ui.xf && !space && e.button !== 1 && !(ui.opts.pencilOnly && e.pointerType === 'touch'))
+    return ui.xf.down(e, coords(e.clientX, e.clientY));
   let [a, b] = coords(e.clientX, e.clientY).map(Math.floor),
     tool =
       space || e.button === 1 || (ui.opts.pencilOnly && e.pointerType === 'touch')
@@ -510,6 +515,7 @@ function move(e) {
     }
     return;
   }
+  if (ui.xf?.move(e, coords(e.clientX, e.clientY))) return;
   if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
   if (drag.tool === 'Hand' || drag.tool === 'Rotate') {
     let dx = e.clientX - drag.x;
@@ -541,6 +547,7 @@ function up(e) {
     }
     return;
   }
+  if (ui.xf?.up(e)) return;
   if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
   let { tool, base, start, prev } = drag;
   last = null;
@@ -768,6 +775,7 @@ export function Stage() {
           })}
         <div id="cursor" style={{ display: 'none' }} />
       </div>
+      <TransformBox l={l} t={t} z={z} />
       {ui.rulers &&
         [w, h].map((n, i) => {
           let step = 2 ** Math.ceil(Math.log2(48 / z));

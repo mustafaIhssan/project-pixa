@@ -36,6 +36,7 @@ import {
 } from './session';
 import { commands, fit, isolate, region, zoom } from './stage';
 import { starter } from './starter';
+import { settleTransform, startTransform } from './transformbox';
 export const groups = [
   ['Move', 'Marquee', 'Lasso', 'Wand', 'Crop'],
   ['Pencil', 'Brush', 'Eraser', 'Fill', 'Gradient', 'Eyedropper'],
@@ -263,6 +264,7 @@ function copy() {
 export function run(cmd: string) {
   ui.menu = '';
   ui.radial = null;
+  if (settleTransform(cmd)) return render();
   if (tools.includes(cmd)) {
     set({ tool: cmd, points: [], pop: null });
     return;
@@ -344,6 +346,9 @@ export function run(cmd: string) {
       break;
     case 'Rotate 90°':
       transform(1, 1, 90);
+      break;
+    case 'Transform':
+      startTransform();
       break;
     case 'Crop to selection':
       if (sel) {
