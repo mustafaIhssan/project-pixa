@@ -106,6 +106,8 @@ Use masks, clipping, blend modes, and layer effects to keep changes separate. Gr
 
 A project can hold several animations, such as **Idle**, **Run**, and **Jump**, each a row of frames with its own durations, direction, loop, and pivot. Press **Alt+F** to add a frame, then work in the timeline under the canvas. Drag frames to reorder them, Alt-drag to copy them, and link cels so a change to one frame updates them all.
 
+![Drawing a ball, adding frames that move it down and back up with onion skin showing the earlier frames, then playing the animation](docs/assets/demonstrations/animation.gif)
+
 - **Play it back.** Press **Enter** to play on the canvas, and **,** and **.** to step frames. The floating **Preview** player plays an animation at 1× to 8× while you draw, and you can type durations or set an FPS.
 - **See the motion.** **Onion skin** (**O**) shows earlier frames in red and later ones in blue. The **light table** (**Shift+O**) shows the neighbors at 50%, overlaid or side by side, with a midpoint outline to guide an inbetween.
 - **Edit many frames at once.** Select frames in the timeline, then Move, Offset, Flip, Rotate 90°, or Replace colors in all of them as one undo step.
