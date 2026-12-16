@@ -538,7 +538,7 @@ export function TilesetDialog() {
       {on && (
         <small>
           Turning the tileset off keeps the map in the project, hidden. Tileset projects save as PIXA version
-          3, which older Pixa builds do not open.
+          3, or 4 with flipped or turned cells or terrain sets, which older Pixa builds do not open.
         </small>
       )}
     </>
