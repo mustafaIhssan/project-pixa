@@ -9,7 +9,8 @@
 | C / U | Crop, line |
 | Shift+S | Toggle symmetry |
 | X / D | Swap colors, reset colors |
-| [ / ] | Decrease or increase size |
+| [ / ] | Decrease or increase size (scale for a custom tip) |
+| Shift+[ / Shift+] | Previous or next brush in the folder |
 | Space drag / Alt click | Pan, sample |
 | Left drag / right drag with Shade on | Shade one step lighter, one step darker |
 | Ctrl+S / Ctrl+Shift+E | Save, export |
