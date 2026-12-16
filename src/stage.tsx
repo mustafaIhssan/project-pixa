@@ -61,7 +61,22 @@ import {
   type Brush,
 } from './tilemap';
 import { SymmetryGuide } from './symmetryguide';
-import { shade, shadeSteps, wrap, wrapFlood } from './tools';
+import { ramps, shade, shadeSteps, wrap, wrapFlood } from './tools';
+import {
+  curve,
+  dabColor,
+  dabOf,
+  paintDab,
+  patternOf,
+  patternOn,
+  placeTip,
+  random,
+  settingsOf,
+  spacingOf,
+  anchorOf,
+  PATTERN_TOOLS,
+  type Placed,
+} from './brushes';
 import { TransformBox } from './transformbox';
 export let execute: (cmd: string) => void;
 export function commands(fn) {
@@ -282,6 +297,45 @@ function inside(x, y) {
   let [l, t, w, h] = region();
   return x >= l && y >= t && x < l + w && y < t + h;
 }
+/** The brush of one stroke: settings, dabs and pattern, fixed when the stroke starts. */
+type StrokeBrush = {
+  s: ReturnType<typeof settingsOf>;
+  /** The Pencil and filled shapes paint the plain tip without dynamics. */
+  plain: boolean;
+  seed: number;
+  rand: () => number;
+  cache: Map<string, Placed>;
+  last: number[] | null;
+  /** Pixels between dabs. */
+  gap: number;
+  own: boolean;
+  ramp: number[] | null;
+  other: number;
+  pattern: ReturnType<typeof patternOf>;
+  gaps: boolean;
+  gapColor: number;
+};
+function strokeBrush(tool: string, button: number): StrokeBrush {
+  const s = settingsOf(ui),
+    plain = tool === 'Pencil' || (['Rectangle', 'Ellipse'].includes(tool) && !!ui.filled),
+    seed = (Math.random() * 4294967296) >>> 0,
+    c = col(button === 2 ? ui.bg : ui.fg) & 0xffffff;
+  return {
+    s,
+    plain,
+    seed,
+    rand: random(seed),
+    cache: new Map(),
+    last: null,
+    gap: plain ? Math.max(1, s.spacing) : spacingOf(s),
+    own: !!s.tip && s.colors === 'Own',
+    ramp: s.colorJitter ? ramps(doc.palette).find((r) => r.includes(c)) || null : null,
+    other: col(button === 2 ? ui.fg : ui.bg),
+    pattern: PATTERN_TOOLS.includes(tool) ? patternOf(s) : null,
+    gaps: s.patternGaps,
+    gapColor: col(ui.bg),
+  };
+}
 function apply(x: number, y: number, pressure: number) {
   const {
       start: [a, b],
@@ -300,8 +354,10 @@ function apply(x: number, y: number, pressure: number) {
     W = drag.W || w,
     lockAlpha = L.alpha && drag.linked !== false,
     index = (x: number, y: number) => (locate ? locate(x, y) : inside(x, y) ? y * w + x : -1);
-  const size = clamp(Math.round(ui.size * (ui.pressureSize ? pressure : 1)), 1, 256),
-    alpha = (ui.opacity / 100) * (ui.pressureOpacity ? pressure : 1);
+  // Fill and Gradient paint at the brush opacity; tips get theirs from each dab.
+  const B = drag.brush as StrokeBrush,
+    alpha = (ui.opacity / 100) * (ui.pressureOpacity ? curve(pressure, ui.curve) : 1),
+    thin = (B.plain || !B.s.tip) && B.s.size === 1 && !B.s.sizeJitter;
   // A pixel and its symmetry copies. Tiling wraps strokes, shapes and brush footprints
   // within the sheet or isolated cell, before and after mirroring.
   const spots = (x: number, y: number) => {
@@ -318,14 +374,19 @@ function apply(x: number, y: number, pressure: number) {
     if (i < 0) return;
     let old = original[i];
     if ((!locate && sel && !sel[i]) || (lockAlpha && !(old >>> 24))) return;
-    // Within one stroke each pixel keeps its strongest coverage. Overlapping dabs
-    // never fade earlier, stronger dabs (soft brushes, pressure, low opacity).
-    if (opacity < drag.cover[i]) return;
-    drag.cover[i] = opacity;
     if (locate) {
       x = i % W;
       y = (i / W) | 0;
     }
+    // Patterns line up with the pixels written: the canvas, or tiles on a linked map stroke.
+    if (B.pattern && !patternOn(B.pattern, x, y)) {
+      if (!B.gaps || tool === 'Eraser' || drag.ramp) return;
+      v = B.gapColor;
+    }
+    // Within one stroke each pixel keeps its strongest coverage. Overlapping dabs
+    // never fade earlier, stronger dabs (soft brushes, pressure, low opacity).
+    if (opacity < drag.cover[i]) return;
+    drag.cover[i] = opacity;
     if (['Pencil', 'Eraser', 'Brush'].includes(tool)) {
       let a = drag.damage || (drag.damage = [x, y, x + 1, y + 1]);
       a[0] = Math.min(x - 2, a[0]);
@@ -348,31 +409,22 @@ function apply(x: number, y: number, pressure: number) {
     if (indexed) n = nearest(n, drag.palette);
     p[i] = (n & 0xffffff) | (Math.round(t * 255) << 24);
   };
-  function brush(x, y) {
-    let stamp = ui.stamp;
-    if (stamp && tool === 'Brush') {
-      stamp.data.forEach((v, i) => {
-        if (v >>> 24)
-          paint(
-            x + (i % stamp.w) - (stamp.w >> 1),
-            y + ((i / stamp.w) | 0) - (stamp.h >> 1),
-            v,
-            (alpha * (v >>> 24)) / 255,
-          );
-      });
-      return;
-    }
-    for (let i = 0; i < size; i++)
-      for (let j = 0; j < size; j++) {
-        let r = (Math.hypot(i - (size - 1) / 2, j - (size - 1) / 2) * 2) / size;
-        if (ui.stroke !== 'Square' && r > 1) continue;
-        let u = x + i - (size >> 1),
-          v = y + j - (size >> 1);
-        if (ui.dither && (u + v) & 1) continue;
-        paint(u, v, c, alpha * (ui.stroke === 'Soft' ? 1 - r : 1));
-      }
+  // One dab of the brush. dir is the stroke direction in degrees for Follow angles.
+  function brush(x: number, y: number, dir = 0, plain = B.plain) {
+    const d = dabOf(B.s, B.rand, dir, pressure, plain),
+      color = d.step ? dabColor(c, B.other, d.step, B.ramp) : c,
+      own = B.own && !plain;
+    B.last = [x, y];
+    paintDab(B.s, d, x, y, B.cache, (u, v, tc, a) => paint(u, v, own ? tc : color, a), plain);
   }
-  const stamp = brush;
+  // Outlines place dabs apart by the brush spacing, in drawing order.
+  const stamp = (u: number, v: number) => {
+    const l = B.last;
+    if (l && Math.hypot(u - l[0], v - l[1]) < B.gap) return;
+    brush(u, v, l ? (Math.atan2(v - l[1], u - l[0]) * 180) / Math.PI : 0);
+  };
+  // Filled shapes use the plain tip.
+  const fillStamp = (u: number, v: number) => brush(u, v, 0, true);
   let left = Math.min(a, x),
     top = Math.min(b, y),
     rw = Math.abs(x - a),
@@ -409,10 +461,10 @@ function apply(x: number, y: number, pressure: number) {
     line(drag.prev[0], drag.prev[1], x, y, (u, v) => {
       let z = path.at(-1),
         q = path.at(-2);
-      if (z && Math.hypot(z[0] - u, z[1] - v) < ui.spacing) return;
+      if (z && Math.hypot(z[0] - u, z[1] - v) < B.gap) return;
       if (
         ui.perfect &&
-        size === 1 &&
+        thin &&
         q &&
         Math.abs(q[0] - u) === 1 &&
         Math.abs(q[1] - v) === 1 &&
@@ -428,7 +480,7 @@ function apply(x: number, y: number, pressure: number) {
         }
         path.pop();
       }
-      stamp(u, v);
+      brush(u, v, z ? (Math.atan2(v - z[1], u - z[0]) * 180) / Math.PI : 0);
       path.push([u, v]);
     });
   } else {
@@ -437,6 +489,9 @@ function apply(x: number, y: number, pressure: number) {
     drag.filled = true;
     p.set(original);
     drag.cover.fill(0);
+    // Shapes are drawn again on every move from the same seed, so random dabs hold still.
+    B.rand = random(B.seed);
+    B.last = null;
     if (tool === 'Fill' || tool === 'Wand' || tool === 'Select color') {
       const fill = (a: number, b: number) =>
         tool === 'Fill' && drag.wrap && !ui.global
@@ -488,18 +543,26 @@ function apply(x: number, y: number, pressure: number) {
         paint(
           u,
           v,
-          mix(c, col(ui.bg), ui.dither ? clamp(Math.round(t * 5 + (((u + v) % 2) - 0.5) * 0.65) / 5) : t),
+          mix(
+            c,
+            col(ui.bg),
+            ui.pattern && ui.pattern !== 'None'
+              ? clamp(Math.round(t * 5 + (((u + v) % 2) - 0.5) * 0.65) / 5)
+              : t,
+          ),
         );
       }
     }
     if (tool === 'Line') line(a, b, x, ui.iso ? b + Math.sign(y - b) * Math.round(rw / 2) : y, stamp);
     if (tool === 'Rectangle') {
-      for (let j = top; j <= top + rh; j++)
-        if (ui.filled || j === top || j === top + rh) line(left, j, left + rw, j, stamp);
-        else {
-          stamp(left, j);
-          stamp(left + rw, j);
-        }
+      if (ui.filled) for (let j = top; j <= top + rh; j++) line(left, j, left + rw, j, fillStamp);
+      else {
+        // Around the edge in one direction, so spacing and Follow angles run along it.
+        line(left, top, left + rw, top, stamp);
+        line(left + rw, top, left + rw, top + rh, stamp);
+        line(left + rw, top + rh, left, top + rh, stamp);
+        line(left, top + rh, left, top, stamp);
+      }
     }
     if (tool === 'Ellipse') {
       let n = Math.ceil(Math.PI * (rw + rh + 1));
@@ -507,7 +570,7 @@ function apply(x: number, y: number, pressure: number) {
         let t = (i * 2 * Math.PI) / n,
           u = Math.round(left + (rw * (1 + Math.cos(t))) / 2),
           v = Math.round(top + (rh * (1 + Math.sin(t))) / 2);
-        if (ui.filled) line(u, v, left + rw * 1 - u + left, v, stamp);
+        if (ui.filled) line(u, v, left + rw * 1 - u + left, v, fillStamp);
         else stamp(u, v);
       }
     }
@@ -671,6 +734,7 @@ function mapDown(e, a: number, b: number, tool: string) {
     prev: [a, b],
     selection: sel,
     c: col(e.button === 2 ? ui.bg : ui.fg),
+    brush: strokeBrush(tool, e.button),
     path: [],
     palette: doc.palette.map(col),
     wrap: null,
@@ -930,6 +994,7 @@ function down(e) {
     prev: [a, b],
     selection: sel,
     c: col(e.button === 2 ? ui.bg : ui.fg),
+    brush: strokeBrush(tool, e.button),
     path: tool === 'Polygon select' ? ui.points.slice() : [],
     palette: doc.palette.map(col),
     cover: new Float32Array(p.length),
@@ -962,6 +1027,54 @@ function down(e) {
   });
   apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
 }
+// The tip's silhouette under the pointer, at the brush's scale, angle and flips.
+let ghostCache: { key: string; g: Placed & { url: string } } | null = null;
+function tipGhost() {
+  const s = settingsOf(ui),
+    key = [
+      s.scale,
+      s.angleMode === 'Fixed' ? s.angle : 0,
+      s.angleSteps,
+      s.flipX,
+      s.flipY,
+      String(s.anchor),
+    ].join();
+  if (ghostCache && ghostCache.key === key && ui.tip === ghostTip) return ghostCache.g;
+  ghostTip = ui.tip;
+  const t = placeTip(
+      s.tip!,
+      anchorOf(s, s.tip!),
+      s.scale,
+      s.angleMode === 'Fixed' ? s.angle : 0,
+      s.flipX,
+      s.flipY,
+    ),
+    c = canvas(t.w, t.h),
+    g = c.getContext('2d')!,
+    img = g.createImageData(t.w, t.h),
+    px = new Uint32Array(img.data.buffer);
+  // A faint light fill with a dark edge reads on both light and dark artwork.
+  for (let i = 0; i < t.p.length; i++)
+    if (t.p[i] >>> 24) {
+      const x = i % t.w,
+        y = (i / t.w) | 0,
+        edge = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ].some(([u, v]) => {
+          const X = x + u,
+            Y = y + v;
+          return X < 0 || Y < 0 || X >= t.w || Y >= t.h || !(t.p[Y * t.w + X] >>> 24);
+        });
+      px[i] = edge ? 0x99202020 : 0x59ffffff;
+    }
+  g.putImageData(img, 0, 0);
+  ghostCache = { key, g: { ...t, url: c.toDataURL() } };
+  return ghostCache.g;
+}
+let ghostTip: any = null;
 function move(e) {
   let [x, y] = coords(e.clientX, e.clientY).map(Math.floor);
   let pos = document.getElementById('coords'),
@@ -971,9 +1084,21 @@ function move(e) {
   let cursor = document.getElementById('cursor');
   if (cursor) {
     let [l, t] = area(),
-      s = ui.size;
-    cursor.style.cssText =
-      shown && ['Pencil', 'Brush', 'Eraser'].includes(ui.tool)
+      s = ui.size,
+      ghost = shown && ui.tip && ['Brush', 'Eraser'].includes(ui.tool) ? tipGhost() : null;
+    cursor.style.cssText = ghost
+      ? 'left:' +
+        (x - l - ghost.ax) * ui.zoom +
+        'px;top:' +
+        (y - t - ghost.ay) * ui.zoom +
+        'px;width:' +
+        ghost.w * ui.zoom +
+        'px;height:' +
+        ghost.h * ui.zoom +
+        'px;outline:none;box-shadow:none;background:url(' +
+        ghost.url +
+        ') 0 0/100% 100%'
+      : shown && ['Pencil', 'Brush', 'Eraser'].includes(ui.tool)
         ? 'left:' +
           (x - l - (s >> 1)) * ui.zoom +
           'px;top:' +

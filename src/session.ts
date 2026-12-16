@@ -28,25 +28,23 @@ import {
 import { starter } from './starter';
 import { mapCanvas } from './mapview';
 import { spriteSheet } from './spritesheet';
+import { DEFAULT_BRUSH, migrateBrushes } from './brushes';
 
 export const settings = JSON.parse(localStorage.pixaSettings || '{}');
 export const ui: any = {
   mode: matchMedia('(pointer:coarse)').matches ? 'Canvas' : 'Studio',
-  size: 1,
-  opacity: 100,
+  // Brush settings (see brushes.ts) and the library brush they came from, if any.
+  ...DEFAULT_BRUSH,
+  brush: null,
   tool: 'Pencil',
   fg: '#B69BFA',
   bg: '#FFFFFF',
-  perfect: true,
   swatches: 'Used Colors',
   panel: 'Layers',
   scope: 'Document',
   sort: 'Frequency',
   chosen: [],
   tol: 0,
-  stroke: 'Square',
-  spacing: 1,
-  smooth: 0,
   radius: 0,
   cellGrid: true,
   opts: {
@@ -65,7 +63,7 @@ export const ui: any = {
     radial: ['Pencil', 'Eraser', 'Fill', 'Move', 'Undo', 'Redo', 'Marquee', 'Eyedropper'],
     ...settings,
   },
-  library: JSON.parse(localStorage.pixaLibrary || '{}'),
+  library: localLibrary(),
   list: [],
   info: { folders: [] },
   refs: [],
@@ -338,6 +336,16 @@ export async function api(route: string, body?: any, raw = false, headers = {}) 
   }
   return raw ? r : r.json();
 }
+/** The library saved in this browser, with brushes from before brush tips converted. */
+function localLibrary() {
+  const lib = JSON.parse(localStorage.pixaLibrary || '{}'),
+    m = migrateBrushes(lib.brushes);
+  if (m.changed) {
+    lib.brushes = m.brushes;
+    localStorage.pixaLibrary = JSON.stringify(lib);
+  }
+  return lib;
+}
 export async function refresh() {
   ui.info = await api('info');
   ui.list = await api('list');
@@ -372,6 +380,12 @@ async function syncLibrary(remote: any) {
       await api('library', JSON.stringify(out));
       delete localStorage.pixaLibraryPending;
     } catch {}
+  }
+  // Brushes saved before brush tips are converted once, here and on the host.
+  const m = migrateBrushes(ui.library.brushes);
+  if (m.changed) {
+    ui.library = { ...ui.library, brushes: m.brushes };
+    api('library', JSON.stringify(ui.library)).catch(() => (localStorage.pixaLibraryPending = '1'));
   }
   localStorage.pixaLibrary = JSON.stringify(ui.library);
   render();

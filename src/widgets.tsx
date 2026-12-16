@@ -71,6 +71,7 @@ export function I({ n, size = 16 }: { n: string; size?: number }) {
       'Select color': 'Palette',
       'Tile pick': 'Eyedropper',
       Tiles: 'Grid',
+      Brushes: 'Brush',
     }[n] || n;
   return (
     <svg

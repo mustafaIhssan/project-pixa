@@ -24,6 +24,9 @@ import {
 } from './session';
 import { Stage, fit, isolate, linkedPainting, mapView, redraw, TILE_TOOLS } from './stage';
 import { TilePreview, TilesPanel } from './tiles';
+import { BrushButton, BrushesPanel, BrushPicker } from './brushui';
+import { MAX_SCALE } from './brushes';
+import { HIDDEN_PANELS, panelClosed } from './windows';
 import { mapOn } from './tilemap';
 import { symmetry, SymmetryControls } from './symmetryguide';
 import { Strip, Timeline, timelineShown } from './timeline';
@@ -141,8 +144,13 @@ function Context() {
         </>
       ) : (
         <>
-          <Num label="Size" value={ui.size} min={1} max={256} on={(size) => set({ size })} />
-          <small>px</small>
+          {['Brush', 'Eraser', 'Line', 'Rectangle', 'Ellipse', 'Polygon'].includes(t) && <BrushButton />}
+          {ui.tip && t !== 'Pencil' ? (
+            <Num label="Scale" value={ui.scale} min={1} max={MAX_SCALE} on={(scale) => set({ scale })} />
+          ) : (
+            <Num label="Size" value={ui.size} min={1} max={256} on={(size) => set({ size })} />
+          )}
+          <small>{ui.tip && t !== 'Pencil' ? '×' : 'px'}</small>
           <label>
             Opacity
             <input
@@ -315,6 +323,12 @@ function Touch() {
         </B>
         <B n="More" tip="All commands" on={() => modal('All commands')} />
         <B n="Settings" tip="Brush settings" on={() => modal('Brush settings')} />
+        <B
+          n="Brushes"
+          tip="Brushes"
+          active={ui.pop === 'brushes'}
+          on={() => set({ pop: ui.pop === 'brushes' ? null : 'brushes', hide: false })}
+        />
         <B n="Mirror" tip="Symmetry options" active={symmetry().on} on={() => modal('Symmetry options')} />
         <B tip={ui.status} on={() => modal('Devices')}>
           <i className={'signal ' + (ui.online ? 'live' : '')} />
@@ -352,19 +366,20 @@ function Touch() {
       <Strip />
       <div className="sliders" style={ui.opts.left ? { right: 10 } : { left: 10 }}>
         <B n={ui.tool} on={() => modal('Tools')} />
-        {['size', 'opacity'].map((k) => (
+        {/* A custom tip has a whole-number scale instead of a pixel size, except on the Pencil. */}
+        {[ui.tip && ui.tool !== 'Pencil' ? 'scale' : 'size', 'opacity'].map((k) => (
           <label key={k}>
             <input
               aria-label={k}
               type="range"
               min="1"
-              max={k === 'size' ? 64 : 100}
+              max={k === 'size' ? 64 : k === 'scale' ? MAX_SCALE : 100}
               value={ui[k]}
               onChange={(e) => set({ [k]: +e.target.value })}
             />
             <small>
               {ui[k]}
-              {k === 'size' ? 'px' : '%'}
+              {k === 'size' ? 'px' : k === 'scale' ? '×' : '%'}
             </small>
           </label>
         ))}
@@ -375,17 +390,15 @@ function Touch() {
       <Swatches quick />
       {ui.pop && (
         <Float
-          {...place(
-            ui.pop === 'layers' ? 'Layers' : ui.pop === 'tiles' ? 'Tiles' : 'Color',
-            ui.opts.left ? 25 : innerWidth - 310,
-            65,
-          )}
-          title={ui.pop === 'layers' ? 'Layers' : ui.pop === 'tiles' ? 'Tiles' : 'Color'}
+          {...place(popTitle(), ui.opts.left ? 25 : innerWidth - 310, 65)}
+          title={popTitle()}
           close={() => set({ pop: null })}
         >
           <div className="floatingPanel">
             {ui.pop === 'tiles' ? (
               <TilesPanel />
+            ) : ui.pop === 'brushes' ? (
+              <BrushPicker />
             ) : ui.pop === 'layers' ? (
               <Layers />
             ) : (
@@ -400,6 +413,7 @@ function Touch() {
     </>
   );
 }
+const popTitle = () => ({ layers: 'Layers', tiles: 'Tiles', brushes: 'Brushes' })[ui.pop] || 'Color';
 function Panel({ k }) {
   return k === 'Color' ? (
     <Picker />
@@ -407,16 +421,20 @@ function Panel({ k }) {
     <Layers />
   ) : k === 'Tiles' ? (
     <TilesPanel />
+  ) : k === 'Brushes' ? (
+    <BrushesPanel />
   ) : (
     <Swatches />
   );
 }
-export const PANELS = ['Color', 'Swatches', 'Layers', 'Tiles'];
+export const PANELS = ['Color', 'Swatches', 'Layers', 'Tiles', 'Brushes'];
 /** Dock panels in their order. Panels added in later versions join at the end. The Tiles panel
- * shows for tileset projects only. */
+ * shows for tileset projects only, and optional panels only once shown in Preferences. */
 function panels(o: any) {
   const order = (o.order || PANELS).filter((k) => PANELS.includes(k));
-  return [...order, ...PANELS.filter((k) => !order.includes(k))].filter((k) => k !== 'Tiles' || mapOn(doc));
+  return [...order, ...PANELS.filter((k) => !order.includes(k))].filter(
+    (k) => (k !== 'Tiles' || mapOn(doc)) && !(HIDDEN_PANELS.includes(k) && panelClosed(o, k)),
+  );
 }
 function App() {
   let studio = ui.mode === 'Studio' && !ui.hide,
