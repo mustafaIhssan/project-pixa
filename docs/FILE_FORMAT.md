@@ -1,6 +1,21 @@
+# PIXA archive version 3
+
+Version 3 is version 2 with a tile map. Pixa writes it only for projects that have one, including a tile map whose Tileset switch is off, so older builds refuse those files instead of dropping the map. Every other project is still written as version 2.
+
+project.json has `format: 3` and a `tilemap` object:
+
+- `on` is false while the Tileset switch is off. The map is kept and comes back when the switch is turned on again.
+- `size` is the tile size in pixels, 2 to 256. Tiles are square and the canvas is cut into them from the top left with no spacing or padding.
+- `cols` and `rows` are the map size in cells, 1 to 256 each, and at most 4096 pixels a side.
+- `cells` lists the map in row-major order. -1 is an empty cell. Any other value is `row × 65536 + column` of a tile in the tileset.
+- `stamps` is optional: each is `{ name, w, h, cells }`, a named rectangle of cells with the same values.
+- `overrides` lists the cell indices that hold unlinked changes. Each has `tilemap/<index>.rgba`, size × size RGBA bytes even in indexed projects, and `tilemap/<index>.set`, size × size bytes where a nonzero byte means the override sets that pixel. A set pixel with zero alpha cuts a hole. Pixels that are not set show the tile. Overrides are the same on every frame.
+
+On opening, a tile map with an invalid size is dropped. Invalid `cols` or `rows` become 20 and 15 (or fewer to fit), cell values that are not tile references become empty, malformed stamps are dropped, and overrides that are missing, the wrong size or on an empty cell are skipped. References to tiles outside the tileset draw as empty.
+
 # PIXA archive version 2
 
-Pixa writes version 2 and reads versions 1 and 2. A version 1 file opens as one animation named "Animation 1" with one 100 ms frame and is saved as version 2 once edited.
+Pixa writes version 2 and reads versions 1, 2 and 3. A version 1 file opens as one animation named "Animation 1" with one 100 ms frame and is saved as version 2 once edited.
 
 project.json has `format: 2` and the version 1 fields below, but layers hold metadata only, without pixels. A layer may have `still: true` (Same in every frame). Two fields describe animation:
 
@@ -62,3 +77,7 @@ Each animation exports on its own, playing in its direction: Reverse writes the 
 **APNG** files hold acTL, then fcTL and IDAT for the first frame and fcTL and fdAT for each later frame, with one sequence counter across fcTL and fdAT. Each delay is the exact duration as a fraction of a second in lowest terms (100 ms is 1/10). Frames replace the whole canvas (dispose NONE, blend SOURCE), so 8-bit alpha is exact. num_plays is 0 to loop and 1 to play once.
 
 **Frames (ZIP)** holds `<animation>/<animation>_<frame index from 0>.png` for each frame in frame order, plus `animation.json` with `app`, `name`, `size` (output pixels), `scale` and `animations`. Each animation lists `name`, `direction` (`forward`, `reverse` or `pingpong`), `loop`, an optional normalized `pivot` and `frames`, each with `file`, `duration` in milliseconds and the frame's normalized `pivot`. Animation names are made file-safe and unique.
+
+## Map PNG and Tiled
+
+Export → **Map PNG** draws the current frame's map, unlinked cells included, at a whole-number scale. Export → **Tiled map** downloads a ZIP with `<name>.tmj`, a Tiled 1.10 JSON map with one orthogonal tile layer named Tiles, and `<name>_tileset.png`, embedded as the map's only tileset with `firstgid` 1. A cell's value is its tile index plus 1, counting tiles left to right and top to bottom, and 0 for an empty cell. The tileset PNG is the flattened canvas trimmed to whole tiles. Each distinct unlinked cell adds one tile after the canvas tiles, in extra rows of the exported PNG only, and cells with the same pixels share it. The command line writes the same files with `--map` and `--tiled`.
