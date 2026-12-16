@@ -34,5 +34,9 @@
 | Arrow keys / Shift+Arrow (timeline focused) | Step frames or animations, extend the frame selection |
 | Ctrl+C / Ctrl+V / Delete (timeline focused) | Copy, paste or delete the selected frames |
 | Two-finger swipe left or right (Canvas mode) | Next or previous frame |
+| Shift+Tab | Switch between Tileset and Map view (tileset projects) |
+| S | Tile stamp |
+| Shift+stroke on the map | Paint unlinked (or linked while Unlinked is on) for one stroke |
+| Ctrl+C / Ctrl+X / Ctrl+V / Delete (Map view) | Copy, cut, paste or clear the selected cells |
 
 Command on Apple keyboards substitutes for Ctrl. Some browser or system shortcuts are reserved: in an ordinary browser tab Ctrl+N and Ctrl+T open browser windows and tabs, so use the Alt alternatives there. Rebind in Edit → Shortcuts or use the menu command. Separate alternative keys with commas, such as `Delete, Backspace`. A comma on its own or after `+` is the comma key, as in `,` and `Alt+,`. Window → Timeline has no default key and can be given one.

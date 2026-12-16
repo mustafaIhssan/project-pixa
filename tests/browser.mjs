@@ -856,6 +856,54 @@ try {
     await p.locator('.documents .chosen').getByRole('button', { name: 'Close document' }).click();
     await where('2/2');
   }
+  // Tile map: painting a tile updates the map preview, and a linked map stroke is one undo step.
+  {
+    const menu = async (m, t) => {
+      await p.locator('nav').getByText(m, { exact: true }).click();
+      await p.locator('.dropdown button').filter({ hasText: t }).first().click();
+    };
+    const mini = () => p.locator('#othermini').evaluate((c) => c.toDataURL());
+    await btn('New project');
+    await p.locator('select[title=Preset]').selectOption('16 × 16');
+    await p.getByLabel('Columns').fill('4');
+    await p.getByLabel('Rows').fill('2');
+    await click('Create project');
+    await wait('64 × 32 px');
+    await menu('Tiles', 'Tileset…');
+    await p.getByRole('dialog').getByRole('button', { name: 'Turn on', exact: true }).click();
+    await p.locator('#othermini').waitFor();
+    const emptyMap = await mini();
+    await p.keyboard.press('b');
+    const art = p.locator('.paper canvas').first(),
+      r = await art.boundingBox(),
+      k = r.width / 64;
+    // Tile 1, 0 is on the starter map and clear of the Preview window.
+    await p.mouse.move(r.x + 26 * k, r.y + 3 * k);
+    await p.mouse.down();
+    await p.mouse.move(r.x + 30 * k, r.y + 9 * k, { steps: 4 });
+    await p.mouse.up();
+    await delay(120);
+    assert.notEqual(await mini(), emptyMap, 'the map shows the painted tile');
+    await p.keyboard.press('Shift+Tab');
+    await p.locator('.viewswitch .active').filter({ hasText: 'Map' }).waitFor();
+    // Each view keeps its own tool: Map view starts with the tile stamp.
+    await p.keyboard.press('b');
+    const m = await art.boundingBox(),
+      mapBefore = await paint(),
+      cell = m.width / 20;
+    await p.mouse.move(m.x + cell * 4.2, m.y + cell * 4.2);
+    await p.mouse.down();
+    await p.mouse.move(m.x + cell * 4.8, m.y + cell * 4.6, { steps: 3 });
+    await p.mouse.up();
+    await delay(120);
+    assert.notEqual(await paint(), mapBefore, 'a linked stroke paints the map');
+    await btn('Undo');
+    await delay(120);
+    assert.equal(await paint(), mapBefore, 'map stroke undo');
+    await shot('tilemap');
+    await p.keyboard.press('Shift+Tab');
+    await p.locator('.viewswitch .active').filter({ hasText: 'Tileset' }).waitFor();
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { groups, menus, offered, run, shortcuts } from './actions';
+import { menus, offered, run, shortcuts, toolGroups } from './actions';
 import { Picker, Swatches } from './colors';
 import { Dialog } from './dialogs';
 import { Layers } from './layers';
@@ -22,7 +22,9 @@ import {
   take,
   ui,
 } from './session';
-import { Stage, fit, isolate, redraw } from './stage';
+import { Stage, fit, isolate, linkedPainting, mapView, redraw, TILE_TOOLS } from './stage';
+import { TilePreview, TilesPanel } from './tiles';
+import { mapOn } from './tilemap';
 import { symmetry, SymmetryControls } from './symmetryguide';
 import { Strip, Timeline, timelineShown } from './timeline';
 import './style.css';
@@ -94,7 +96,7 @@ function Header() {
 function Floats() {
   return (
     <>
-      {ui.mini && <Player />}
+      {ui.mini && (mapOn(doc) ? <TilePreview /> : <Player />)}
       <References />
       {ui.radial && (
         <div className="cover" onClick={() => set({ radial: null })}>
@@ -131,7 +133,8 @@ function Context() {
         <I n="Down" size={12} />
       </B>
       <div className="divider" />
-      {['Wand', 'Fill', 'Select color'].includes(t) ? (
+      {mapView() && <MapControls />}
+      {TILE_TOOLS.includes(t) ? null : ['Wand', 'Fill', 'Select color'].includes(t) ? (
         <>
           <Num label="Tolerance" value={ui.tol} max={255} on={(tol) => set({ tol })} />
           <Check label="Contiguous" value={!ui.global} on={(v) => set({ global: !v })} />
@@ -166,8 +169,12 @@ function Context() {
           )}
         </>
       )}
-      <div className="divider" />
-      <SymmetryControls />
+      {!mapView() && (
+        <>
+          <div className="divider" />
+          <SymmetryControls />
+        </>
+      )}
       <span />
       <B n="Undo" on={() => run('Undo')} />
       <B n="Redo" on={() => run('Redo')} />
@@ -177,10 +184,32 @@ function Context() {
     </div>
   );
 }
+/** Map view: whether strokes edit the tile everywhere or only the cells they touch. */
+function MapControls() {
+  const linked = linkedPainting();
+  return (
+    <>
+      <B
+        n={linked ? 'Link' : 'Unlink'}
+        tip={
+          linked
+            ? 'Linked · strokes edit the tile everywhere · Shift for one unlinked stroke'
+            : 'Unlinked · strokes change these cells only · Shift for one linked stroke'
+        }
+        active={linked}
+        on={() => run('Linked painting')}
+      >
+        {linked ? 'Linked' : 'Unlinked'}
+      </B>
+      <B n="Grid" tip="Cell grid" active={!!ui.mapGrid} on={() => run('Cell grid')} />
+      <div className="divider" />
+    </>
+  );
+}
 function Tools() {
   return (
     <aside>
-      {groups.map((g, i) => (
+      {toolGroups().map((g, i) => (
         <div className="groupTools" key={i}>
           {g.map((t) => (
             <B
@@ -293,9 +322,27 @@ function Touch() {
         <span />
         <Mode />
         <span />
-        {['Pencil', 'Brush', 'Eraser', 'Marquee', 'Move'].map((t) => (
+        {(mapView()
+          ? ['Tile stamp', 'Tile erase', 'Cell select', 'Pencil', 'Eraser']
+          : ['Pencil', 'Brush', 'Eraser', 'Marquee', 'Move']
+        ).map((t) => (
           <B key={t} n={t} active={ui.tool === t} on={() => run(t)} onDoubleClick={() => modal('Tools')} />
         ))}
+        {mapOn(doc) && (
+          <B
+            n="Map"
+            tip={mapView() ? 'Tileset view' : 'Map view'}
+            active={mapView()}
+            on={() => run('Switch view')}
+          />
+        )}
+        {mapOn(doc) && (
+          <B
+            n="Tiles"
+            tip="Tiles"
+            on={() => set({ pop: ui.pop === 'tiles' ? null : 'tiles', hide: false })}
+          />
+        )}
         <B n="Layers" on={() => run('Layers')} />
         {timelineShown() && (
           <B n={ui.playing ? 'Pause' : 'Play'} tip={ui.playing ? 'Pause' : 'Play'} on={togglePlay} />
@@ -328,12 +375,18 @@ function Touch() {
       <Swatches quick />
       {ui.pop && (
         <Float
-          {...place(ui.pop === 'layers' ? 'Layers' : 'Color', ui.opts.left ? 25 : innerWidth - 310, 65)}
-          title={ui.pop === 'layers' ? 'Layers' : 'Color'}
+          {...place(
+            ui.pop === 'layers' ? 'Layers' : ui.pop === 'tiles' ? 'Tiles' : 'Color',
+            ui.opts.left ? 25 : innerWidth - 310,
+            65,
+          )}
+          title={ui.pop === 'layers' ? 'Layers' : ui.pop === 'tiles' ? 'Tiles' : 'Color'}
           close={() => set({ pop: null })}
         >
           <div className="floatingPanel">
-            {ui.pop === 'layers' ? (
+            {ui.pop === 'tiles' ? (
+              <TilesPanel />
+            ) : ui.pop === 'layers' ? (
               <Layers />
             ) : (
               <>
@@ -348,7 +401,22 @@ function Touch() {
   );
 }
 function Panel({ k }) {
-  return k === 'Color' ? <Picker /> : k === 'Layers' ? <Layers /> : <Swatches />;
+  return k === 'Color' ? (
+    <Picker />
+  ) : k === 'Layers' ? (
+    <Layers />
+  ) : k === 'Tiles' ? (
+    <TilesPanel />
+  ) : (
+    <Swatches />
+  );
+}
+export const PANELS = ['Color', 'Swatches', 'Layers', 'Tiles'];
+/** Dock panels in their order. Panels added in later versions join at the end. The Tiles panel
+ * shows for tileset projects only. */
+function panels(o: any) {
+  const order = (o.order || PANELS).filter((k) => PANELS.includes(k));
+  return [...order, ...PANELS.filter((k) => !order.includes(k))].filter((k) => k !== 'Tiles' || mapOn(doc));
 }
 function App() {
   let studio = ui.mode === 'Studio' && !ui.hide,
@@ -405,7 +473,18 @@ function App() {
                   Live preview · Take control
                 </B>
               )}
-              {(sel || ui.mask || ui.isolated != null || ui.tiles) && (
+              {mapView() && ui.cellSel && (
+                <div className="selection">
+                  <B on={() => run('Relink cells')}>Relink</B>
+                  <B on={() => run('Make into new tiles')}>Make into new tiles</B>
+                  <B on={() => run('Copy')}>Copy</B>
+                  <B on={() => run('Deselect')}>
+                    {ui.cellSel[2] * ui.cellSel[3]} {ui.cellSel[2] * ui.cellSel[3] === 1 ? 'cell' : 'cells'} ·
+                    Deselect
+                  </B>
+                </div>
+              )}
+              {!mapView() && (sel || ui.mask || ui.isolated != null || ui.tiles) && (
                 <div className="selection">
                   {sel && (
                     <>
@@ -421,7 +500,7 @@ function App() {
                 </div>
               )}
             </section>
-            {studio && ['Color', 'Swatches', 'Layers'].some((k) => !o.detached?.[k] && !o.closed?.[k]) && (
+            {studio && panels(o).some((k) => !o.detached?.[k] && !o.closed?.[k]) && (
               <div className="dock">
                 <div
                   className="resize"
@@ -430,7 +509,7 @@ function App() {
                     if (e.buttons) opt({ dock: Math.max(235, Math.min(440, innerWidth - e.clientX)) });
                   }}
                 />
-                {(o.order || ['Color', 'Swatches', 'Layers'])
+                {panels(o)
                   .filter((k) => !o.closed?.[k] && !o.detached?.[k])
                   .map((k) => (
                     <Panel key={k} k={k} />
@@ -441,7 +520,7 @@ function App() {
           {studio ? <Status /> : !ui.hide && <Touch />}
           <Floats />
           {studio &&
-            ['Color', 'Swatches', 'Layers'].map(
+            panels(o).map(
               (k, i) =>
                 o.detached?.[k] &&
                 !o.closed?.[k] && (

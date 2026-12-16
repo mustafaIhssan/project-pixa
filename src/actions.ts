@@ -53,7 +53,9 @@ import {
   ui,
   undo,
 } from './session';
-import { commands, fit, isolate, nudgeMove, region, zoom } from './stage';
+import { commands, fit, isolate, mapView, nudgeMove, region, TILE_TOOLS, zoom } from './stage';
+import { TILE_COMMANDS, tileCommand } from './tiles';
+import { mapOn, tileSheet } from './tilemap';
 import { starter } from './starter';
 import { settleTransform, startTransform } from './transformbox';
 import { toggleSymmetry } from './symmetryguide';
@@ -63,7 +65,15 @@ export const groups = [
   ['Line', 'Rectangle', 'Ellipse', 'Polygon'],
   ['Hand', 'Zoom', 'Rotate'],
 ];
-export const tools = groups.flat().concat(['Oval select', 'Polygon select', 'Select color']);
+// Map view swaps the selection and fill tools for tile tools.
+const mapGroups = [
+  TILE_TOOLS,
+  ['Pencil', 'Brush', 'Eraser', 'Eyedropper'],
+  ['Line', 'Rectangle', 'Ellipse', 'Polygon'],
+  ['Hand', 'Zoom', 'Rotate'],
+];
+export const toolGroups = () => (mapView() ? mapGroups : groups);
+export const tools = groups.flat().concat(['Oval select', 'Polygon select', 'Select color'], TILE_TOOLS);
 const binds = {
   Pencil: 'B',
   Brush: 'Shift+B',
@@ -80,6 +90,8 @@ const binds = {
   Hand: 'H',
   Rotate: 'R',
   Line: 'U',
+  'Tile stamp': 'S',
+  'Switch view': 'Shift+Tab',
   'Toggle symmetry': 'Shift+S',
   'Swap colors': 'X',
   'Default colors': 'D',
@@ -226,6 +238,7 @@ export const menus = {
     'Light table',
     'Timeline',
   ],
+  Tiles: TILE_COMMANDS,
   Window: [
     'Studio',
     'Canvas',
@@ -244,6 +257,7 @@ export const menus = {
 };
 // Commands shown only when they apply.
 export function offered(cmd: string) {
+  if (TILE_COMMANDS.includes(cmd) && cmd !== 'Tileset…') return mapOn(doc);
   if (cmd === 'Convert animation to sheet') return !!doc && frameTotal(doc) > 1;
   if (cmd === 'Convert sheet to animation') return !doc || frameTotal(doc) === 1;
   return true;
@@ -284,6 +298,7 @@ export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
   blank('', single(w, h));
   const res = (p: Uint32Array) => resizePixels(p, doc.w, src, w, h);
   // Every cel of every frame is resized, then the current frame is shown at the new size.
+  // A tileset keeps its tile grid when whole tiles still fit.
   const cels = mapCels(doc, (c) => (c.mask ? { p: res(c.p), mask: res(c.mask) } : { p: res(c.p) }));
   commit(
     'Resize',
@@ -291,7 +306,7 @@ export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
       ...cels,
       w,
       h,
-      sheet: single(w, h),
+      sheet: doc.tilemap ? tileSheet(w, h, doc.tilemap.size) : single(w, h),
       selections: resampleSaved(doc.selections, doc.w, doc.h, src, w, h),
     }),
     doc,
@@ -356,6 +371,7 @@ export function run(cmd: string) {
   ui.menu = '';
   ui.radial = null;
   if (settleTransform(cmd)) return render();
+  if (doc && tileCommand(cmd)) return render();
   if (tools.includes(cmd)) {
     set({ tool: cmd, points: [], pop: null });
     return;

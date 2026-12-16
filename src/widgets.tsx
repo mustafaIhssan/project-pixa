@@ -53,6 +53,13 @@ const paths = {
   Blank: 'M1 3h9v2H3v8h8V9h2v6H1zm11-2h2v2h2v2h-2v2h-2V5h-2V3h2z',
   Pin: 'M5 1h6v2h-1v4h1v1h1v2H9v5H7v-5H4V8h1V7h1V3H5z',
   Light: 'M1 3h5v10H1zM2 4v8h3V4zm8-1h5v10h-5zm1 1v8h3V4zM7 3h2v2H7zm0 4h2v2H7zm0 4h2v2H7z',
+  // Tile maps
+  'Tile stamp': 'M1 1h6v6H1zM9 1h6v6H9zm1 1v4h4V2zM1 9h6v6H1zm1 1v4h4v-4zm7-1h6v6H9zm1 1v4h4v-4z',
+  'Tile erase': 'M1 1h14v14H1zm2 2v10h10V3zm1 1h2l2 2 2-2h2v2l-2 2 2 2v2h-2l-2-2-2 2H4v-2l2-2-2-2z',
+  'Tile fill': 'M1 1h6v6H1zm8 0h6v6H9zM1 9h6v6H1zm8 0h6v6H9z',
+  'Cell select':
+    'M1 1h4v2H3v2H1zm10 0h4v4h-2V3h-2zM1 11h2v2h2v2H1zm12 0h2v4h-4v-2h2zM7 1h2v14H7zM1 7h14v2H1z',
+  Map: 'M1 3l4-2 6 2 4-2v12l-4 2-6-2-4 2zm2 1v8l2-1V3zm4-1v8l2 1V4zm4 1v8l2-1V3z',
 };
 export function I({ n, size = 16 }: { n: string; size?: number }) {
   let key =
@@ -62,6 +69,8 @@ export function I({ n, size = 16 }: { n: string; size?: number }) {
       'Oval select': 'Ellipse',
       'Polygon select': 'Polygon',
       'Select color': 'Palette',
+      'Tile pick': 'Eyedropper',
+      Tiles: 'Grid',
     }[n] || n;
   return (
     <svg

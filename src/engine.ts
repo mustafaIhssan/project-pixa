@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { isGroup, PASS, plan, repairGroups, type Node } from './groups.ts';
 import { type Saved, validSaved } from './selection.ts';
 import { repairSymmetry, type Symmetry } from './symmetry.ts';
+import { readOverride, repairTilemap, type Tilemap } from './tilemap.ts';
 import {
   clampAt,
   materialize,
@@ -71,6 +72,8 @@ export type Doc = {
   cels?: Record<string, Cel>;
   /** The selected animation and frame, which doc.layers show. */
   at?: At;
+  /** Tileset projects: the tile size and the map. See tilemap.ts. */
+  tilemap?: Tilemap;
 };
 export const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -324,6 +327,8 @@ export function counts(layers: Layer[], sel?: Uint8Array) {
 }
 // PIXA version 2: project.json holds layer metadata and animations, and each unique cel
 // is stored once as cels/<id>.rgba (or .idx when indexed) with an optional .mask.
+// Version 3 is version 2 with a tile map; its overrides are tilemap/<cell>.rgba and .set.
+// Projects without a tile map stay version 2, so older builds keep opening them.
 export function pack(d: Doc) {
   d = syncFrame(d);
   let palette = d.palette.slice();
@@ -346,9 +351,18 @@ export function pack(d: Doc) {
     files['cels/' + id + (d.indexed ? '.idx' : '.rgba')] = d.indexed ? encode(c.p) : bytes(c.p);
     if (c.mask) files['cels/' + id + '.mask'] = bytes(c.mask);
   }
-  const { cels, ...rest } = d,
-    layers = d.layers.map(({ p, mask, ...meta }) => meta);
-  files['project.json'] = strToU8(JSON.stringify({ ...rest, palette, layers, format: 2 }));
+  const { cels, tilemap, ...rest } = d,
+    layers = d.layers.map(({ p, mask, ...meta }) => meta),
+    out: any = { ...rest, palette, layers, format: tilemap ? 3 : 2 };
+  if (tilemap) {
+    const { overrides, ...meta } = tilemap;
+    out.tilemap = { ...meta, overrides: Object.keys(overrides || {}) };
+    for (const [i, o] of Object.entries(overrides || {})) {
+      files['tilemap/' + i + '.rgba'] = bytes(o.p);
+      files['tilemap/' + i + '.set'] = o.m;
+    }
+  }
+  files['project.json'] = strToU8(JSON.stringify(out));
   return zipSync(files, { level: 1 });
 }
 const array = (v: any) => (Array.isArray(v) ? v : []),
@@ -408,7 +422,7 @@ export function unpack(bytes: Uint8Array): Doc {
   let d = JSON.parse(strFromU8(files['project.json']));
   if (
     !d ||
-    (d.format !== 1 && d.format !== 2) ||
+    ![1, 2, 3].includes(d.format) ||
     !Array.isArray(d.layers) ||
     !d.layers.length ||
     !d.layers.every((l) => l && typeof l === 'object') ||
@@ -421,6 +435,14 @@ export function unpack(bytes: Uint8Array): Doc {
   const { w, h } = blank('Check', d.sheet);
   if (w !== d.w || h !== d.h) throw Error('Invalid sheet');
   normalize(d);
+  // A tile map that cannot be read is dropped; overrides that do not fit are skipped.
+  if (d.format === 3) {
+    const tm = repairTilemap(d.tilemap);
+    for (const k of Array.isArray(d.tilemap?.overrides) ? d.tilemap.overrides : [])
+      if (tm) readOverride(tm, String(k), files['tilemap/' + k + '.rgba'], files['tilemap/' + k + '.set']);
+    if (tm) d.tilemap = tm;
+    else delete d.tilemap;
+  } else delete d.tilemap;
   // Saved selections are optional. Entries whose runs do not cover the canvas are dropped.
   if (d.selections !== undefined) {
     d.selections = validSaved(d.selections, w * h);
@@ -444,7 +466,7 @@ export function unpack(bytes: Uint8Array): Doc {
     delete d.at;
     return materialize(d);
   }
-  // Version 2. Cels that are missing or the wrong size become empty cels.
+  // Versions 2 and 3. Cels that are missing or the wrong size become empty cels.
   const size = w * h * 4,
     load = (id: string): Cel | null => {
       const idx = files['cels/' + id + '.idx'],

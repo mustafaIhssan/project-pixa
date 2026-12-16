@@ -26,6 +26,7 @@ import {
   unpack,
 } from './engine';
 import { starter } from './starter';
+import { mapCanvas } from './mapview';
 import { spriteSheet } from './spritesheet';
 
 export const settings = JSON.parse(localStorage.pixaSettings || '{}');
@@ -213,7 +214,8 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
   redoStack.length = 0;
   while (undoStack.length > Math.max(2, Math.min(150, Math.floor(33554432 / (doc.w * doc.h)))))
     undoStack.shift();
-  if (next.w !== doc.w || next.h !== doc.h) {
+  // In Map view a tileset that grows leaves the map, and the view, as they were.
+  if ((next.w !== doc.w || next.h !== doc.h) && !(ui.view === 'Map' && next.tilemap?.on)) {
     ui.isolated = null;
     ui.zoom = 0;
   }
@@ -234,7 +236,7 @@ export function undo(redo = false) {
     x = a.pop();
   if (!x) return;
   b.push({ d: doc, label: x.label, s: sel });
-  if (doc.w !== x.d.w || doc.h !== x.d.h) {
+  if ((doc.w !== x.d.w || doc.h !== x.d.h) && !(ui.view === 'Map' && x.d.tilemap?.on)) {
     ui.zoom = 0;
     ui.isolated = null;
   }
@@ -586,15 +588,17 @@ function resetHistory(d: Doc) {
   historySaved = historyRev;
   historyLoad = restoreHistory(d).catch(() => {});
 }
+/** A small image of the project. Tileset projects show their map. */
 export function thumb(d: Doc, max = 96) {
-  let w = Math.min(max, d.w),
-    h = Math.max(1, Math.round((w * d.h) / d.w));
+  const src = d.tilemap?.on ? mapCanvas(d) : composite(d);
+  let w = Math.min(max, src.width),
+    h = Math.max(1, Math.round((w * src.height) / src.width));
   if (h > max) {
     w = Math.max(1, Math.round((w * max) / h));
     h = max;
   }
   let c = canvas(w, h);
-  c.getContext('2d').drawImage(composite(d), 0, 0, w, h);
+  c.getContext('2d').drawImage(src, 0, 0, w, h);
   return c.toDataURL();
 }
 function dirty() {
@@ -793,6 +797,8 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
     modal: '',
     menu: '',
     chosen: [],
+    cellSel: null,
+    cellHover: null,
     status: dirtyDoc ? 'Draft' : ui.online ? 'Saved' : 'Offline',
     link: JSON.parse(localStorage['link_' + d.id] || 'null'),
   });

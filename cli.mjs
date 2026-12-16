@@ -1,6 +1,6 @@
 // Command-line export without the server or a browser. Reads a .pixa file or a project
-// from the workspace and writes PNG, sprite, texture atlas, sprite sheet, GIF, APNG and
-// frame ZIP files.
+// from the workspace and writes PNG, sprite, texture atlas, sprite sheet, GIF, APNG,
+// frame ZIP, tile map PNG and Tiled map files.
 import fs from 'node:fs';
 import path from 'node:path';
 import { strToU8 } from 'fflate';
@@ -9,6 +9,7 @@ import { flatten } from './src/flatten.ts';
 import { atlas, encodePng } from './src/atlas.ts';
 import { spriteSheet } from './src/spritesheet.ts';
 import { animationFiles, frameFiles, zip } from './src/animexport.ts';
+import { mapSize, renderMap, tiledMap } from './src/tilemap.ts';
 
 const usage = `Usage: node cli.mjs <file.pixa | project id | project name> [options]
 
@@ -20,6 +21,8 @@ const usage = `Usage: node cli.mjs <file.pixa | project id | project name> [opti
   --gif           One GIF per animation
   --apng          One APNG per animation
   --frames        ZIP with one PNG per frame and animation.json
+  --map           Tile map PNG (tileset projects)
+  --tiled         Tiled map (.tmj) and its tileset PNG (tileset projects)
   --scale N       Whole-number scale from 1 to 16 (default 1)
   --padding N     Atlas padding in pixels (default 1)
   --extrude       Repeat atlas sprite edges by 1 pixel
@@ -51,7 +54,19 @@ function parse(argv) {
     if (a === '--help' || a === '-h') {
       console.log(usage);
       process.exit(0);
-    } else if (['--png', '--atlas', '--sprites', '--sheet', '--gif', '--apng', '--frames'].includes(a))
+    } else if (
+      [
+        '--png',
+        '--atlas',
+        '--sprites',
+        '--sheet',
+        '--gif',
+        '--apng',
+        '--frames',
+        '--map',
+        '--tiled',
+      ].includes(a)
+    )
       o.formats.add(a.slice(2));
     else if (a === '--json-array') {
       o.array = true;
@@ -181,6 +196,21 @@ try {
     }
   if (o.formats.has('frames'))
     files.set(name + '_frames.zip', zip(frameFiles(doc, compose, { scale: k }).files));
+  if ((o.formats.has('map') || o.formats.has('tiled')) && !doc.tilemap?.on)
+    fail('This project has no tile map. Turn on Tiles → Tileset in Pixa first.');
+  if (o.formats.has('map')) {
+    const [mw, mh] = mapSize(doc.tilemap),
+      px = renderMap(flat, doc.w, doc.h, doc.tilemap);
+    if (mw * k * mh * k > 33554432 || Math.max(mw, mh) * k > 16384) fail('Reduce the export scale');
+    files.set(name + '_map.png', encodePng(scaled(px, mw, [0, 0, mw, mh], k), mw * k, mh * k));
+  }
+  if (o.formats.has('tiled')) {
+    const t = tiledMap(flat, doc.w, doc.h, doc.tilemap, name, name + '_tileset.png');
+    files.set(name + '.tmj', strToU8(JSON.stringify(t.map, null, 2)));
+    files.set(name + '_tileset.png', encodePng(t.pixels, t.w, t.h));
+    if (t.extra)
+      notices.push(t.extra + ' unlinked cell looks were added as extra tiles to the exported tileset.');
+  }
   // Check every target before writing anything, so a refusal leaves no partial export.
   for (const n of files.keys()) {
     const target = path.join(out, n);

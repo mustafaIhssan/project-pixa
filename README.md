@@ -125,6 +125,17 @@ Choose **8 × 8**, set **5 columns** and **1 row**, and Pixa creates a **40 × 8
 
 **Export from the command line.** Run `npm run export -- Moonfall --atlas` to write PNGs, sprites, atlases, sheets, GIFs, APNGs, or frame ZIPs without opening the app. See the [user guide](docs/GUIDE.md#everyday-use) for every option.
 
+### Build levels from your tiles
+
+Turn any project into a tileset with **Tiles → Tileset…**. Pick a tile size and Pixa cuts the canvas into square tiles and builds a starter map from the tiles you've drawn. Paint a tile and every cell that uses it updates at once. Press **Shift+Tab** to switch between the **Tileset** and the **Map**, and the Preview window shows the other one live.
+
+![Painting flowers on a grass tile while the map preview updates, then widening a pond with the water tile and drawing on the map in Map view](docs/assets/demonstrations/tilemap.gif)
+
+- **Lay out a level.** Stamp tiles or a rectangle of them from the **Tiles** panel, then erase, fill or pick cells. Save a stamp by name to reuse it. **Cell select** copies, pastes and moves cells.
+- **Paint on the map.** A pencil stroke on a cell edits its tile everywhere it appears. Hold **Shift**, or switch the toolbar to **Unlinked**, to change only that cell. **Relink** drops the change and **Make into new tiles** keeps it as a tile of its own.
+- **Reorder tiles safely.** Swap, insert and delete tiles in the Tiles panel and the map follows.
+- **Take it to your engine.** Export a **Map PNG** or a **Tiled map** (`.tmj` with its tileset PNG), from the app or with `npm run export -- <project> --map --tiled`.
+
 **Keep a game asset in sync.** On your PC, open **File → Devices**, register an asset folder, and enable **Allow PNG exports**. Choose **File → Linked PNG** and give the file a name. Pixa updates it after you pause drawing. If another program changes that PNG, Pixa pauses automatic export so you can review both versions.
 
 ### Paint from anywhere at home
@@ -144,12 +155,13 @@ Pixa runs locally without an account. Your PC keeps projects and backups in the 
 
 | Format | What Pixa supports |
 | --- | --- |
-| `.pixa` | Native layers, groups, masks, guides, sprite definitions, palette variations, animations, frames, and linked cels |
+| `.pixa` | Native layers, groups, masks, guides, sprite definitions, palette variations, animations, frames, linked cels, and tile maps |
 | PNG, JPEG, WebP | Raster import and export. PNG also supports live updates. JPEG places transparency on white. |
 | Indexed PNG, GPL, PAL, HEX, ASE swatches | 8-bit palette PNG export in palette order. Palette import and export in Palette Studio. |
 | PSD | Basic 8-bit RGB raster layers of the current frame, without groups. Keep the original for advanced Photoshop features. |
 | ASE, ASEPRITE | Import and export with every frame, tags, durations, linked cels, and group layers. Tilemaps, user data, and most slices are dropped. |
 | GIF, APNG | Animation export with durations, direction, and loop. GIF holds 256 colors per frame and 1-bit transparency. |
+| Tiled (`.tmj`) | Tile map export as Tiled JSON with its tileset PNG. Each distinct unlinked cell adds a tile to the exported tileset. |
 | ZIP, JSON | Sprite sheets, packed atlases, one PNG per frame, and batch exports for sprites, layers, scales, and variants, with metadata |
 
 [File format details](docs/FILE_FORMAT.md) · [Beta limitations](docs/ROADMAP.md) · [User guide](docs/GUIDE.md)
@@ -182,7 +194,7 @@ The public beta covers static and animated sprites and pixel art. Checked items 
 
 - [x] Animation timeline, onion skinning, tags, playback, animated GIF and APNG export, edits across frames and an inbetween light table
 - [ ] Broader PSD and Aseprite compatibility
-- [ ] Tilemap editor
+- [x] Tile map editor with live map preview, linked and unlinked map painting, stamps and Tiled export
 - [ ] More brush controls
 - [ ] Arabic localization
 - [ ] Standalone Windows installer

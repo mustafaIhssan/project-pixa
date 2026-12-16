@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { filePicker, read, resize, run, transform } from './actions';
 import { at, colorsIn, frameTotal, mapCels } from './animation';
 import { blank, canvas, cell, col, composite, current, hex, nearest, pixels, remap, single } from './engine';
-import { encodeIndexedPNG } from './png';
+import { encodeIndexedPNG, encodeRGBA } from './png';
+import { mapSize, renderMap, tiledMap } from './tilemap';
 import { spriteSheet } from './spritesheet';
 import {
   api,
@@ -550,7 +551,34 @@ export function Export() {
         return a;
       }
       if (type === 'PIXA') download(new Blob([await work({ d: doc })]), name + '.pixa');
-      else if (type === 'PSD') {
+      else if (type === 'Map PNG' || type === 'Tiled map') {
+        // The map is drawn from the flattened tileset, so it matches the canvas exactly.
+        const tm = doc.tilemap!,
+          sheet = pixels(composite(doc));
+        if (type === 'Map PNG') {
+          const [mw, mh] = mapSize(tm);
+          download(
+            await png(image(canvas(mw, mh, renderMap(sheet, doc.w, doc.h, tm)), undefined, +scale)),
+            name + '_map.png',
+          );
+        } else {
+          const t = tiledMap(sheet, doc.w, doc.h, tm, name, name + '_tileset.png'),
+            zip = zipSync(
+              {
+                [name + '.tmj']: strToU8(JSON.stringify(t.map, null, 2)),
+                [name + '_tileset.png']: encodeRGBA(t.pixels, t.w, t.h),
+              },
+              { level: 0 },
+            );
+          download(new Blob([zip as any]), name + '_tiled.zip');
+          if (t.extra)
+            notices.push(
+              t.extra +
+                (t.extra === 1 ? ' unlinked cell look was' : ' unlinked cell looks were') +
+                ' added as extra tiles to the exported tileset.',
+            );
+        }
+      } else if (type === 'PSD') {
         let { encode } = await import('./formats');
         download(new Blob([encode(doc, type)]), name + '.psd');
         if (frameTotal(doc) > 1) notify('PSD export holds the current frame only');
@@ -712,6 +740,7 @@ export function Export() {
             'Frames (ZIP)',
             'Palette texture',
             'Metadata',
+            ...(doc.tilemap?.on ? ['Map PNG', 'Tiled map'] : []),
           ]}
           on={T}
         />
@@ -767,6 +796,7 @@ export function Export() {
         'PNG (indexed)',
         'JPEG',
         'WebP',
+        'Map PNG',
         'Atlas',
         'Sprite sheet',
         'GIF',
@@ -774,7 +804,8 @@ export function Export() {
         'Frames (ZIP)',
       ].includes(type) && (
         <label>
-          Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
+          Scale ×
+          <Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>
       )}
       {['GIF', 'APNG', 'Frames (ZIP)'].includes(type) && doc.animations.length > 1 && (
@@ -790,6 +821,13 @@ export function Export() {
         </small>
       )}
       {type === 'APNG' && <small>Animated PNG with full alpha and exact durations.</small>}
+      {type === 'Map PNG' && <small>The tile map as one image, with unlinked cells as they look.</small>}
+      {type === 'Tiled map' && (
+        <small>
+          ZIP with a Tiled map (.tmj) and its tileset PNG. Each distinct unlinked cell becomes an extra tile
+          in the exported tileset; the project keeps its own.
+        </small>
+      )}
       {type === 'Frames (ZIP)' && (
         <small>
           One PNG per frame in a folder per animation, with durations and pivots in animation.json.
