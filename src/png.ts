@@ -1,6 +1,6 @@
-// Pure PNG encoders. Pixels are Uint32 values laid out like the engine: red in the low
+// Pure PNG encoders, and a decoder for the 8-bit RGBA PNGs they write. Pixels are Uint32 values laid out like the engine: red in the low
 // byte and alpha in the high byte, so their bytes read R, G, B, A on little-endian hosts.
-import { zlibSync } from 'fflate';
+import { unzlibSync, zlibSync } from 'fflate';
 
 const table = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
@@ -128,4 +128,53 @@ export function encodeIndexed(indices: Uint8Array, w: number, h: number, colors:
 export function encodeIndexedPNG(p: Uint32Array, w: number, h: number, palette: string[]) {
   const { colors, indices } = indexPixels(p, palette);
   return encodeIndexed(indices, w, h, colors);
+}
+
+/**
+ * Decodes an 8-bit RGBA PNG without interlacing, the kind encodeRGBA writes, with any of the
+ * five row filters. Other PNGs throw; the browser decodes those.
+ */
+export function decodeRGBA(b: Uint8Array) {
+  if (b.length < 33 || SIGNATURE.some((v, i) => b[i] !== v)) throw Error('Not a PNG');
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength),
+    w = v.getUint32(16),
+    h = v.getUint32(20);
+  if (b[24] !== 8 || b[25] !== 6 || b[28] !== 0) throw Error('Only 8-bit RGBA PNGs are read here');
+  if (!(w > 0 && h > 0 && w * h <= 1 << 24)) throw Error('Image size is out of range');
+  const parts: Uint8Array[] = [];
+  for (let i = 8; i + 8 <= b.length;) {
+    const n = v.getUint32(i),
+      type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+    if (i + 12 + n > b.length) throw Error('PNG is truncated');
+    if (type === 'IDAT') parts.push(b.subarray(i + 8, i + 8 + n));
+    if (type === 'IEND') break;
+    i += 12 + n;
+  }
+  const stride = w * 4,
+    raw = unzlibSync(concat(parts), { out: new Uint8Array((stride + 1) * h) }),
+    out = new Uint8Array(stride * h);
+  if (raw.length < (stride + 1) * h) throw Error('PNG is truncated');
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)],
+      row = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const c = raw[y * (stride + 1) + 1 + x],
+        a = x >= 4 ? out[row + x - 4] : 0,
+        up = y ? out[row - stride + x] : 0,
+        ul = y && x >= 4 ? out[row - stride + x - 4] : 0;
+      let pred = 0;
+      if (f === 1) pred = a;
+      else if (f === 2) pred = up;
+      else if (f === 3) pred = (a + up) >> 1;
+      else if (f === 4) {
+        const p = a + up - ul,
+          pa = Math.abs(p - a),
+          pb = Math.abs(p - up),
+          pc = Math.abs(p - ul);
+        pred = pa <= pb && pa <= pc ? a : pb <= pc ? up : ul;
+      } else if (f !== 0) throw Error('Unknown PNG filter');
+      out[row + x] = (c + pred) & 255;
+    }
+  }
+  return { w, h, p: new Uint32Array(out.buffer) };
 }

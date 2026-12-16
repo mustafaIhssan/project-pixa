@@ -904,6 +904,55 @@ try {
     await p.keyboard.press('Shift+Tab');
     await p.locator('.viewswitch .active').filter({ hasText: 'Tileset' }).waitFor();
   }
+  // Brushes: a shaped tip paints its shape as one undo step, and a pattern skips pixels.
+  {
+    await btn('New project');
+    await p.locator('select[title=Preset]').selectOption('64 × 64');
+    await p.getByLabel('Columns').fill('1');
+    await p.getByLabel('Rows').fill('1');
+    await click('Create project');
+    await wait('64 × 64 px');
+    await p.waitForFunction(() => document.querySelector('.paper canvas')?.height === 64);
+    await delay(100);
+    const art = p.locator('.paper canvas').first(),
+      alphaAt = (x, y) =>
+        art.evaluate((c, [x, y]) => c.getContext('2d').getImageData(x, y, 1, 1).data[3], [x, y]),
+      tap = async (x, y) => {
+        const r = await art.boundingBox(),
+          k = r.width / 64;
+        await p.mouse.click(r.x + (x + 0.5) * k, r.y + (y + 0.5) * k);
+        await delay(80);
+      },
+      empty = await paint();
+    await btn('Brush (Shift+B)');
+    await p.locator('.brushbutton > button').click();
+    await p.getByRole('button', { name: 'Brush Pixa/Diamond' }).click();
+    await tap(20, 20);
+    assert.equal(await alphaAt(20, 18), 255, 'diamond tip top');
+    assert.equal(await alphaAt(18, 18), 0, 'diamond tip corner stays empty');
+    await btn('Undo');
+    await delay(80);
+    assert.equal(await paint(), empty, 'brush stroke undo');
+    // Shift+] steps to the next brush in the folder.
+    await p.locator('.stage').hover();
+    await p.keyboard.press('Shift+]');
+    await wait('Pixa/Checker 2×2');
+    await p.locator('nav').getByText('Window', { exact: true }).click();
+    await p.locator('.dropdown button').filter({ hasText: 'Brush settings' }).first().click();
+    await p.locator('select[title=Pattern]').selectOption('50%');
+    await esc();
+    await btn('Pencil (B)');
+    await p.locator('.context').getByLabel('Size').fill('4');
+    await tap(40, 40);
+    assert.equal(await alphaAt(40, 40), 255, 'pattern pixel painted');
+    assert.equal(await alphaAt(41, 40), 0, 'pattern gap left alone');
+    await shot('brushes');
+    await btn('Undo');
+    await p.locator('nav').getByText('Window', { exact: true }).click();
+    await p.locator('.dropdown button').filter({ hasText: 'Brush settings' }).first().click();
+    await p.locator('select[title=Pattern]').selectOption('None');
+    await esc();
+  }
   assert.deepEqual(errors, []);
   console.log('Browser checks passed');
   code = 0;

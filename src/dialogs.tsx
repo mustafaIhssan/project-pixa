@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import { close, menus, run, shortcuts, tools } from './actions';
 import { Palette, Replace, Swap, Values } from './colors';
-import { box, current } from './engine';
 import { LayerProps } from './layers';
 import { SelectDialog } from './selectdialogs';
 import { Conflict, Export, Gallery, Geometry, Linked, Mode, NewProject, Sheet } from './projects';
-import { api, commit, doc, fork, library, load, modal, notify, opt, refresh, sel, set, ui } from './session';
+import { api, commit, doc, fork, load, modal, notify, opt, refresh, ui } from './session';
 import { SymmetryOptions } from './symmetryguide';
 import { TilesetDialog } from './tiles';
+import { BrushEditor } from './brushui';
 import { Offset, Outline } from './tooldialogs';
 import { B, Check, Choice, Num, Range } from './widgets';
+import { panelClosed } from './windows';
 function Devices() {
   let [pair, P] = useState(null),
     [path, F] = useState(''),
@@ -121,7 +122,9 @@ function Preferences() {
           <h3>Studio panels</h3>
           {[
             ...(o.order || []),
-            ...['Color', 'Swatches', 'Layers', 'Tiles'].filter((k) => !(o.order || []).includes(k)),
+            ...['Color', 'Swatches', 'Layers', 'Tiles', 'Brushes'].filter(
+              (k) => !(o.order || []).includes(k),
+            ),
           ].map((n, i, a) => (
             <div className="row" key={n}>
               {n}
@@ -130,8 +133,8 @@ function Preferences() {
               <B on={() => opt({ detached: { ...o.detached, [n]: !o.detached?.[n] } })}>
                 {o.detached?.[n] ? 'Dock' : 'Detach'}
               </B>
-              <B on={() => opt({ closed: { ...o.closed, [n]: !o.closed?.[n] } })}>
-                {o.closed?.[n] ? 'Show' : 'Hide'}
+              <B on={() => opt({ closed: { ...o.closed, [n]: !panelClosed(o, n) } })}>
+                {panelClosed(o, n) ? 'Show' : 'Hide'}
               </B>
             </div>
           ))}
@@ -156,7 +159,12 @@ function Preferences() {
           ))}
           <B
             on={() =>
-              opt({ closed: {}, detached: {}, order: ['Color', 'Swatches', 'Layers', 'Tiles'], dock: 284 })
+              opt({
+                closed: {},
+                detached: {},
+                order: ['Color', 'Swatches', 'Layers', 'Tiles', 'Brushes'],
+                dock: 284,
+              })
             }
           >
             Reset layout
@@ -227,95 +235,6 @@ function Preferences() {
     </>
   );
 }
-function Brushes() {
-  let [folder, F] = useState(''),
-    keys = [
-      'size',
-      'opacity',
-      'spacing',
-      'smooth',
-      'perfect',
-      'stroke',
-      'dither',
-      'pressureSize',
-      'pressureOpacity',
-      'stamp',
-    ];
-  return (
-    <>
-      <div className="row">
-        <Choice
-          value={ui.stroke}
-          items={['Square', 'Circle', 'Soft']}
-          on={(stroke) => set({ stroke, stamp: null })}
-        />
-        <Check label="Dither" value={ui.dither} on={(dither) => set({ dither })} />
-      </div>
-      <Range label="Size" min={1} max={128} value={ui.size} on={(size) => set({ size })} />
-      <Range label="Opacity" min={1} value={ui.opacity} on={(opacity) => set({ opacity })} />
-      <Range label="Spacing" min={1} max={40} value={ui.spacing} on={(spacing) => set({ spacing })} />
-      <Range label="Stabilization" max={8} value={ui.smooth} on={(smooth) => set({ smooth })} />
-      <Check
-        label="Pressure controls size"
-        value={ui.pressureSize}
-        on={(pressureSize) => set({ pressureSize })}
-      />
-      <Check
-        label="Pressure controls opacity"
-        value={ui.pressureOpacity}
-        on={(pressureOpacity) => set({ pressureOpacity })}
-      />
-      <B n="Mirror" on={() => modal('Symmetry options')}>
-        Symmetry options
-      </B>
-      <B
-        on={() => {
-          if (!sel) return notify('Select the brush area first');
-          let [x, y, w, h] = box(sel, doc.w, doc.h);
-          if (w * h > 65536) return notify('Use a smaller selection');
-          let p = current(doc).p;
-          set({
-            tool: 'Brush',
-            stamp: {
-              w,
-              h,
-              data: Array.from({ length: w * h }, (_, i) => {
-                let j = (y + ((i / w) | 0)) * doc.w + x + (i % w);
-                return sel[j] ? p[j] : 0;
-              }),
-            },
-          });
-          notify('Stamp ready');
-        }}
-      >
-        Use selection as stamp
-      </B>
-      {ui.stamp && <B on={() => set({ stamp: null })}>Remove stamp</B>}
-      <div className="row">
-        <input placeholder="Brush folder" value={folder} onChange={(e) => F(e.target.value)} />
-        <B
-          on={() => {
-            let n = prompt('Brush name');
-            if (n)
-              library({
-                brushes: {
-                  ...ui.library.brushes,
-                  [(folder ? folder + '/' : '') + n]: Object.fromEntries(keys.map((k) => [k, ui[k] ?? null])),
-                },
-              });
-          }}
-        >
-          Save preset
-        </B>
-      </div>
-      {Object.entries(ui.library.brushes || {}).map(([n, b]: any) => (
-        <B key={n} on={() => set({ ...b, tool: 'Brush', modal: '' })}>
-          {n}
-        </B>
-      ))}
-    </>
-  );
-}
 function Content({ t }) {
   switch (t) {
     case 'New project':
@@ -354,7 +273,7 @@ function Content({ t }) {
     case 'Devices':
       return <Devices />;
     case 'Brush settings':
-      return <Brushes />;
+      return <BrushEditor />;
     case 'Symmetry options':
       return <SymmetryOptions />;
     case 'Preferences':
@@ -534,7 +453,7 @@ export function Dialog() {
       <section
         role="dialog"
         aria-label={t}
-        className={'dialog ' + (['Gallery', 'All commands'].includes(t) ? 'wide' : '')}
+        className={'dialog ' + (['Gallery', 'All commands', 'Brush settings'].includes(t) ? 'wide' : '')}
       >
         <header>
           {t}

@@ -69,3 +69,8 @@ export function cleanLayout(r: any): ReferenceLayout | null {
   for (const k of ['x', 'y', 'w', 'h']) if (Number.isFinite(r[k])) out[k] = within(r[k], -1e5, 1e5);
   return out;
 }
+/** Dock panels that start hidden until shown in Preferences. */
+export const HIDDEN_PANELS = ['Brushes'];
+/** Whether a dock panel is hidden: by choice, or by default for optional panels. */
+export const panelClosed = (o: { closed?: Record<string, boolean> }, k: string) =>
+  o.closed?.[k] ?? HIDDEN_PANELS.includes(k);

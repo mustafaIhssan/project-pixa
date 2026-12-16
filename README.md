@@ -80,7 +80,16 @@ Open **Edit → Shortcuts** to rebind keys. Some combinations are reserved by yo
 
 ### Every pixel matters
 
-Clean up corners as you draw with **Pixel perfect**. Use isometric lines, gradients, dithering, and custom stamps to build a sprite. Check the result at **1×** in the floating preview.
+Clean up corners as you draw with **Pixel perfect**. Use isometric lines, gradients, dithering, and shaped brushes to build a sprite. Check the result at **1×** in the floating preview.
+
+**Paint with pixel brushes.** Pick a brush from the thumbnail grid in the tool options, or start from the **Pixa** set: grass, leaves, sparkles, checkers, specks, and more. Turn any selection into a brush that paints its shape in your color or keeps its own colors. Every brush stays on the pixel grid.
+
+![Painting grass with color variation, sparkle stars, and a vine of leaves, then filling the sky with a 25% dither pattern](docs/assets/demonstrations/brushes.gif)
+
+- **Shape every dab.** Set the angle (fixed, following the stroke, or random), flips, scatter, size and opacity jitter, and color variation along your palette ramp. Scale tips by whole numbers, and quarter turns stay exact.
+- **Use pen pressure your way.** Choose a minimum size and a Linear, Soft, or Firm response.
+- **Dither as you paint.** Choose a 50%, 25%, or 75% pattern, or make one from a selection, for the Pencil, brushes, shapes, and Fill. Patterns line up across strokes.
+- **Keep your brushes.** Save, revert, and organize brushes in folders. They're available in every project, and you can share a brush set as a ZIP. Press **Shift+[** and **Shift+]** to step through them.
 
 - **Transform without blur.** Press **Ctrl+T** to scale, rotate, and move with handles. **RotSprite** rotates pixel art at any angle using only the colors already in it, and quarter turns stay exact.
 - **Symmetry guides.** Draw with vertical, horizontal, quadrant, or radial symmetry (2 to 16 segments), mirrored or rotational. Drag the guide's center and angle on the canvas. Symmetry applies only to the layers you choose.
@@ -195,7 +204,7 @@ The public beta covers static and animated sprites and pixel art. Checked items 
 - [x] Animation timeline, onion skinning, tags, playback, animated GIF and APNG export, edits across frames and an inbetween light table
 - [ ] Broader PSD and Aseprite compatibility
 - [x] Tile map editor with live map preview, linked and unlinked map painting, stamps and Tiled export
-- [ ] More brush controls
+- [x] Pixel brushes with shaped tips, angle, flips, scatter, jitter, color variation, pressure curves and dither patterns
 - [ ] Arabic localization
 - [ ] Standalone Windows installer
 

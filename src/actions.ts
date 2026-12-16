@@ -1,3 +1,5 @@
+import { brushCommand } from './brushui';
+import { MAX_SCALE } from './brushes';
 import { at, frameTotal, mapCels, materialize } from './animation';
 import {
   blank,
@@ -109,6 +111,8 @@ const binds = {
   Clear: 'Delete, Backspace',
   'Hide panels': 'Tab',
   'Decrease size': '[',
+  'Previous brush': 'Shift+[',
+  'Next brush': 'Shift+]',
   'Increase size': ']',
   Fit: 'Ctrl+0',
   Copy: 'Ctrl+C',
@@ -247,7 +251,13 @@ export const menus = {
     'History',
     'Used Colors',
     'Palette',
+    'Brushes',
     'Brush settings',
+    'Previous brush',
+    'Next brush',
+    'New brush from selection',
+    'Replace tip from selection',
+    'Pattern from selection',
     'References',
     'Radial menu',
     'Preferences',
@@ -372,6 +382,7 @@ export function run(cmd: string) {
   ui.radial = null;
   if (settleTransform(cmd)) return render();
   if (doc && tileCommand(cmd)) return render();
+  if (doc && brushCommand(cmd)) return render();
   if (tools.includes(cmd)) {
     set({ tool: cmd, points: [], pop: null });
     return;
@@ -604,11 +615,14 @@ export function run(cmd: string) {
       ui.fg = '#000000';
       ui.bg = '#FFFFFF';
       break;
+    // A custom tip steps its whole-number scale; the built-in tips step their size.
     case 'Increase size':
-      ui.size = Math.min(ui.size + 1, 256);
+      if (ui.tip) ui.scale = Math.min(ui.scale + 1, MAX_SCALE);
+      else ui.size = Math.min(ui.size + 1, 256);
       break;
     case 'Decrease size':
-      ui.size = Math.max(1, ui.size - 1);
+      if (ui.tip) ui.scale = Math.max(1, ui.scale - 1);
+      else ui.size = Math.max(1, ui.size - 1);
       break;
     case 'Radial menu':
       ui.radial = [innerWidth / 2, innerHeight / 2];
@@ -642,9 +656,13 @@ window.addEventListener('keydown', (e) => {
   let key = mods + (e.key.length === 1 ? e.key.toUpperCase() : e.key);
   const bound = shortcuts();
   let cmd = Object.keys(bound).find((s) => matches(bound[s], key));
-  // Option on Apple keyboards changes the character, so Alt+, arrives as ≤. Use the key's position.
-  const plain = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : { Comma: ',', Period: '.' }[e.code];
-  if (!cmd && e.altKey && plain) cmd = Object.keys(bound).find((s) => matches(bound[s], mods + plain));
+  // Option on Apple keyboards changes the character, so Alt+, arrives as ≤, and Shift turns
+  // [ into {. Use the key's position.
+  const plain = /^Key[A-Z]$/.test(e.code)
+    ? e.code.slice(3)
+    : { Comma: ',', Period: '.', BracketLeft: '[', BracketRight: ']' }[e.code];
+  if (!cmd && (e.altKey || e.shiftKey) && plain)
+    cmd = Object.keys(bound).find((s) => matches(bound[s], mods + plain));
   // Enter on a focused button presses that button instead of playing.
   if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, a, [contenteditable]')) return;
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
