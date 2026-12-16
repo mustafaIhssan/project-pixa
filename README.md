@@ -20,7 +20,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-**Pixa is a free, open-source pixel art and sprite editor for artists who know Photoshop.** Draw in your browser, build a sprite sheet, and link a PNG directly to your game project. Your Windows PC stores the layered artwork. You can also paint from an iPad on your home network.
+**Pixa is a free, open-source pixel art, sprite and animation editor for artists who know Photoshop.** Draw in your browser, animate on a timeline, build a sprite sheet or atlas, and link a PNG directly to your game project. Your Windows PC stores the layered artwork. You can also paint from an iPad on your home network.
 
 [![Pixa Studio with the five layers of Moonfall, a pixel-art cottage on a floating island](docs/assets/screenshots/studio.png)](docs/assets/screenshots/studio.png)
 
@@ -73,12 +73,24 @@ Open [Pixa on this PC](http://127.0.0.1:4273). After the first build you can als
 | Sample a color | **Alt** + click | Touch and hold |
 | Undo and redo | **Ctrl+Z**, **Ctrl+Shift+Z** | Tap with two or three fingers |
 | Hide panels | **Tab** | Tap with four fingers where supported |
+| Transform | **Ctrl+T** (**Alt+T** in a browser tab), then drag the handles | **Edit → Transform**, then drag the handles |
+| Play and step frames | **Enter**, **,** and **.** | Tap ▶, swipe with two fingers |
 
 Open **Edit → Shortcuts** to rebind keys. Some combinations are reserved by your browser. [See all default shortcuts](docs/SHORTCUTS.md).
 
 ### Every pixel matters
 
-Clean up corners as you draw with **Pixel perfect**. Use symmetry, isometric lines, dithering, and custom stamps to build a sprite. Check the result at **1×** in the floating preview or repeat it as a tile to spot seams. Use layers, masks, clipping, and blend modes to keep changes separate.
+Clean up corners as you draw with **Pixel perfect**. Use isometric lines, gradients, dithering, and custom stamps to build a sprite. Check the result at **1×** in the floating preview.
+
+- **Transform without blur.** Press **Ctrl+T** to scale, rotate, and move with handles. **RotSprite** rotates pixel art at any angle using only the colors already in it, and quarter turns stay exact.
+- **Symmetry guides.** Draw with vertical, horizontal, quadrant, or radial symmetry (2 to 16 segments), mirrored or rotational. Drag the guide's center and angle on the canvas. Symmetry applies only to the layers you choose.
+- **Seamless tiles.** Turn on **View → Tiling** and your strokes and fills wrap across the edges. **Image → Offset** moves the seams to the middle so you can fix them.
+- **Shading ink.** Check **Shade** and paint over a color to move it one step lighter or darker along its palette ramp.
+- **Outlines and selections.** **Layer → Outline** adds a one-pixel outline inside or outside your artwork. Grow, shrink, border, smooth, and scale a selection, nudge it with the arrow keys, and save it by name in the project.
+
+### Layers that stay organized
+
+Use masks, clipping, blend modes, and layer effects to keep changes separate. Group layers into nested folders, each with its own opacity and blend mode, then move, flip, or transform the whole group at once. Undo history and named snapshots are saved with the project, so they're still there after you close it or continue on another device. Keep reference images beside the canvas to sample colors from; each project remembers them.
 
 ### Take control of color
 
@@ -90,11 +102,26 @@ Clean up corners as you draw with **Pixel perfect**. Use symmetry, isometric lin
 
 ![Previewing the Sunset and Glacier palette variations on one layered scene](docs/assets/demonstrations/palettes.gif)
 
+### Bring sprites to life
+
+A project can hold several animations, such as **Idle**, **Run**, and **Jump**, each a row of frames with its own durations, direction, loop, and pivot. Press **Alt+F** to add a frame, then work in the timeline under the canvas. Drag frames to reorder them, Alt-drag to copy them, and link cels so a change to one frame updates them all.
+
+- **Play it back.** Press **Enter** to play on the canvas, and **,** and **.** to step frames. The floating **Preview** player plays an animation at 1× to 8× while you draw, and you can type durations or set an FPS.
+- **See the motion.** **Onion skin** (**O**) shows earlier frames in red and later ones in blue. The **light table** (**Shift+O**) shows the neighbors at 50%, overlaid or side by side, with a midpoint outline to guide an inbetween.
+- **Edit many frames at once.** Select frames in the timeline, then Move, Offset, Flip, Rotate 90°, or Replace colors in all of them as one undo step.
+- **Export it your way.** Save GIF and APNG files, a ZIP of one PNG per frame, or a sprite sheet with TexturePacker JSON and frame tags. Open and save Aseprite files with every frame, tag, and linked cel.
+
+In Canvas mode the timeline becomes a strip along the bottom. Swipe up to see every animation.
+
 ### Built for game development
 
 Choose **8 × 8**, set **5 columns** and **1 row**, and Pixa creates a **40 × 8** sheet with zero spacing and padding. Double-click a cell to work on it in isolation. Move between cells with the arrow keys. Name sprites, set a pivot, add nine-slice guides, and export a range of cells.
 
 ![Creating five sprite cells and drawing a heart inside the first cell](docs/assets/demonstrations/sprites.gif)
+
+**Pack an atlas.** **Export → Atlas** trims your sprite cells and packs them into one texture, with TexturePacker JSON for Phaser, PixiJS, and other engines. **Image → Convert sheet to animation** turns each row of cells into an animation, and back again.
+
+**Export from the command line.** Run `npm run export -- Moonfall --atlas` to write PNGs, sprites, atlases, sheets, GIFs, APNGs, or frame ZIPs without opening the app. See the [user guide](docs/GUIDE.md#everyday-use) for every option.
 
 **Keep a game asset in sync.** On your PC, open **File → Devices**, register an asset folder, and enable **Allow PNG exports**. Choose **File → Linked PNG** and give the file a name. Pixa updates it after you pause drawing. If another program changes that PNG, Pixa pauses automatic export so you can review both versions.
 
@@ -115,12 +142,13 @@ Pixa runs locally without an account. Your PC keeps projects and backups in the 
 
 | Format | What Pixa supports |
 | --- | --- |
-| `.pixa` | Native layers, masks, guides, sprite definitions, and palette variations |
-| PNG, JPEG, WebP | Raster import and export. PNG also supports live updates. JPEG drops transparency. |
+| `.pixa` | Native layers, groups, masks, guides, sprite definitions, palette variations, animations, frames, and linked cels |
+| PNG, JPEG, WebP | Raster import and export. PNG also supports live updates. JPEG places transparency on white. |
 | Indexed PNG, GPL, PAL, HEX, ASE swatches | 8-bit palette PNG export in palette order. Palette import and export in Palette Studio. |
-| PSD | Basic 8-bit RGB raster layers. Keep the original for advanced Photoshop features. |
-| ASE, ASEPRITE | First-frame RGBA raster import and single-frame export |
-| ZIP, JSON | Batch exports for sprites, layers, scales, and variants with metadata |
+| PSD | Basic 8-bit RGB raster layers of the current frame, without groups. Keep the original for advanced Photoshop features. |
+| ASE, ASEPRITE | Import and export with every frame, tags, durations, linked cels, and group layers. Tilemaps, user data, and most slices are dropped. |
+| GIF, APNG | Animation export with durations, direction, and loop. GIF holds 256 colors per frame and 1-bit transparency. |
+| ZIP, JSON | Sprite sheets, packed atlases, one PNG per frame, and batch exports for sprites, layers, scales, and variants, with metadata |
 
 [File format details](docs/FILE_FORMAT.md) · [Beta limitations](docs/ROADMAP.md) · [User guide](docs/GUIDE.md)
 
