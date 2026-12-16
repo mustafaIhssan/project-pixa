@@ -1,6 +1,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { celId, celOf, ensureAnimation, isBlank, materialize, SAFE_ID, type Cel } from './animation.ts';
 import type { Doc } from './engine';
+import type { Override } from './tilemap.ts';
 
 export type Step = { d: Doc; label: string; s: Uint8Array | null };
 export type History = { head: Doc; undo: Step[]; redo: Step[]; snapshots: Step[]; time: number };
@@ -51,8 +52,17 @@ export function collect(h: History, budget = BUDGET) {
       out.cels = Object.fromEntries(
         Object.entries(d.cels).map(([id, c]) => [id, { p: ref(c.p), mask: ref(c.mask) }]),
       );
+    // Tile map overrides are arrays too, shared between steps like cels.
+    if (d.tilemap?.overrides)
+      out.tilemap = {
+        ...d.tilemap,
+        overrides: Object.fromEntries(
+          Object.entries(d.tilemap.overrides).map(([i, o]) => [i, { p: ref(o.p), m: ref(o.m) }]),
+        ),
+      };
     return out;
   };
+  const overrideArrays = (d: Doc) => Object.values(d.tilemap?.overrides || {}).flatMap((o) => [o.p, o.m]);
   const step = (x: Step) => ({ label: x.label, d: doc(x.d), s: ref(x.s) });
   const cost = (x: Step) => {
     let seen = new Set<Pixels>(),
@@ -61,6 +71,7 @@ export function collect(h: History, budget = BUDGET) {
       x.s,
       ...x.d.layers.flatMap((l) => [l.p, l.mask]),
       ...Object.values(x.d.cels || {}).flatMap((c) => [c.p, c.mask]),
+      ...overrideArrays(x.d),
     ])
       if (a && !index.has(a) && !seen.has(a)) {
         seen.add(a);
@@ -183,6 +194,18 @@ export function decodeHistory(bytes: Uint8Array): History & { dropped: number } 
       delete out.cels;
       delete out.at;
     }
+    if (d.tilemap && typeof d.tilemap === 'object') {
+      const s = d.tilemap.size,
+        overrides: Record<string, Override> = {};
+      for (const [i, o] of Object.entries<any>(d.tilemap.overrides || {})) {
+        const p = get(o?.p, 'u32', s * s) as Uint32Array,
+          m = get(o?.m, 'u8', s * s) as Uint8Array;
+        if (!p || !m) throw Error('Invalid history override');
+        overrides[i] = { p, m };
+      }
+      out.tilemap = { ...d.tilemap, overrides };
+      if (!Object.keys(overrides).length) delete out.tilemap.overrides;
+    }
     return materialize(out);
   };
   const step = (x: any): Step => {
@@ -208,9 +231,10 @@ export function buffers(h: History) {
     for (let a of [
       ...x.d.layers.flatMap((l) => [l.p, l.mask]),
       ...Object.values(x.d.cels || {}).flatMap((c) => [c.p, c.mask]),
+      ...Object.values(x.d.tilemap?.overrides || {}).flatMap((o) => [o.p, o.m]),
     ])
       // The shared empty-cel array stays with this thread.
-      if (a && !isBlank(a)) set.add(a.buffer);
+      if (a && !(a instanceof Uint32Array && isBlank(a))) set.add(a.buffer);
   }
   return [...set] as ArrayBuffer[];
 }
@@ -227,6 +251,17 @@ const stable = (v: any) =>
   );
 const fields = ['name', 'w', 'h', 'active', 'sheet', 'palette', 'variants', 'variant', 'roles', 'indexed'];
 const fields2 = ['guides', 'folder', 'hidden', 'master', 'groups', 'selections', 'symmetry'];
+// The tile map without its override arrays, which are compared apart.
+const tileMeta = (d: Doc) => {
+  if (!d.tilemap) return null;
+  const { overrides, ...meta } = d.tilemap;
+  return { ...meta, overrides: Object.keys(overrides || {}).sort() };
+};
+function sameOverrides(a: Doc, b: Doc) {
+  const x = a.tilemap?.overrides || {},
+    y = b.tilemap?.overrides || {};
+  return Object.keys(x).every((k) => y[k] && equal(x[k].p, y[k].p) && equal(x[k].m, y[k].m));
+}
 function equal(a?: Pixels, b?: Pixels) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
@@ -266,11 +301,13 @@ export function sameDoc(a: Doc, b: Doc) {
   const pick = (d: Doc) => {
     const o = Object.fromEntries([...fields, ...fields2].map((k) => [k, d[k] ?? null]));
     o.layers = d.layers.map(({ p, mask, ...m }) => m);
+    o.tilemap = tileMeta(d);
     return stable(o);
   };
   if (
     a.layers.length !== b.layers.length ||
     pick(a) !== pick(b) ||
+    !sameOverrides(a, b) ||
     !a.layers.every((l, i) => equal(l.p, b.layers[i].p) && equal(l.mask, b.layers[i].mask))
   )
     return false;
