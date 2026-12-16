@@ -41,6 +41,25 @@ import {
   undoClick,
 } from './session';
 import { mirror } from './symmetry';
+import { MapPainter } from './mapview';
+import {
+  emptyBrush,
+  fillCells,
+  freeTiles,
+  growRows,
+  inGrid,
+  mapOn,
+  mapSize,
+  moveCells,
+  ref,
+  refX,
+  refY,
+  stamp,
+  strokeOverrides,
+  usage,
+  EMPTY,
+  type Brush,
+} from './tilemap';
 import { SymmetryGuide } from './symmetryguide';
 import { shade, shadeSteps, wrap, wrapFlood } from './tools';
 import { TransformBox } from './transformbox';
@@ -60,8 +79,12 @@ let stage: HTMLDivElement,
   frame = 0;
 const fingers = new Map<number, number[]>();
 export const region = () => (ui.isolated == null ? [0, 0, doc.w, doc.h] : cell(doc.sheet, ui.isolated));
+/** Map view: the stage shows and edits the tile map instead of the tileset. */
+export const mapView = () => ui.view === 'Map' && mapOn(doc);
+/** What the stage shows: the map in Map view, otherwise the sheet or the isolated cell. */
+export const area = () => (mapView() ? [0, 0, ...mapSize(doc.tilemap!)] : region());
 export function fit() {
-  let [, , w, h] = region(),
+  let [, , w, h] = area(),
     s = Math.min((stage.clientWidth - 64) / w, (stage.clientHeight - 60) / h);
   set({ ox: 0, oy: 0, angle: 0, zoom: s >= 1 ? Math.floor(s) : Math.max(0.025, s) });
 }
@@ -70,7 +93,7 @@ export function coords(x, y) {
     u = x - b.x - b.width / 2 - ui.ox,
     v = y - b.y - b.height / 2 - ui.oy,
     a = (-ui.angle * Math.PI) / 180,
-    [l, t, w, h] = region();
+    [l, t, w, h] = area();
   return [
     l + w / 2 + (u * Math.cos(a) - v * Math.sin(a)) / ui.zoom,
     t + h / 2 + (v * Math.cos(a) + u * Math.sin(a)) / ui.zoom,
@@ -154,13 +177,88 @@ function drawOverlay() {
   }
   g.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), w, h), 0, 0);
 }
+// Tileset projects. In Map view the tileset is composed off screen and the map drawn from
+// it; in Tileset view the map is drawn from the stage for the Preview window. Either way the
+// other view and the Tiles panel follow every stroke.
+const sheet = document.createElement('canvas'),
+  stagePainter = new MapPainter(),
+  previewPainter = new MapPainter();
+let sheetKey: any[] = [],
+  forceMap = false;
+const FREEHAND = ['Pencil', 'Brush', 'Eraser'];
+const looks = (d: Doc) => [d.layers, d.variant, d.variants, d.hidden, d.groups, d.w, d.h];
+function mirrorTiles(src: HTMLCanvasElement) {
+  for (const c of document.querySelectorAll<HTMLCanvasElement>('canvas.tilesheet')) {
+    if (c.width !== src.width || c.height !== src.height) {
+      c.width = src.width;
+      c.height = src.height;
+    }
+    const g = c.getContext('2d')!;
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(src, 0, 0);
+  }
+}
+function drawMap() {
+  const tm = doc.tilemap!,
+    key = looks(doc),
+    linked = drag?.map && drag.linked;
+  let damage: number[] | 'all' | null = forceMap ? 'all' : null;
+  forceMap = false;
+  if (sheet.width !== doc.w || sheet.height !== doc.h) {
+    sheet.width = doc.w;
+    sheet.height = doc.h;
+    sheetKey = [];
+  }
+  const changed = !key.every((v, i) => v === sheetKey[i]);
+  if (changed || linked) {
+    const part = linked && !changed ? drag.damage : null;
+    // Shapes repaint the whole layer on every move; freehand strokes report their damage.
+    if (changed || part || !FREEHAND.includes(drag.tool)) {
+      composite(doc, sheet, part || undefined);
+      damage = part ? part.slice() : 'all';
+    }
+    if (linked) drag.damage = null;
+    sheetKey = key;
+  }
+  stagePainter.draw(art, sheet, tm, damage);
+  // An unlinked stroke paints map pixels that become overrides when it ends.
+  if (drag?.map && drag.linked === false) {
+    const [mw, mh] = mapSize(tm),
+      [x, y, r, b] = drag.damage || [0, 0, mw, mh],
+      l = clamp(x, 0, mw),
+      t = clamp(y, 0, mh);
+    drag.img ??= new ImageData(new Uint8ClampedArray(drag.p.buffer), mw, mh);
+    if (clamp(r, 0, mw) > l && clamp(b, 0, mh) > t)
+      art.getContext('2d')!.putImageData(drag.img, 0, 0, l, t, clamp(r, 0, mw) - l, clamp(b, 0, mh) - t);
+    drag.damage = null;
+  }
+  const other = document.querySelector<HTMLCanvasElement>('#othermini');
+  if (other) {
+    if (other.width !== sheet.width || other.height !== sheet.height) {
+      other.width = sheet.width;
+      other.height = sheet.height;
+    }
+    const g = other.getContext('2d')!;
+    g.clearRect(0, 0, other.width, other.height);
+    g.drawImage(sheet, 0, 0);
+  }
+  mirrorTiles(sheet);
+}
 function draw() {
   if (!art || !doc) return;
+  if (mapView()) return drawMap();
+  let painted: number[] | 'all' | null = null;
   if (last !== doc || drag || oldArt !== art) {
+    painted = drag?.damage ? drag.damage.slice() : 'all';
     composite(doc, art, drag?.damage);
     if (drag) drag.damage = null;
     last = doc;
     oldArt = art;
+  }
+  if (mapOn(doc)) {
+    const other = document.querySelector<HTMLCanvasElement>('#othermini');
+    if (other) previewPainter.draw(other, art, doc.tilemap!, painted);
+    mirrorTiles(art);
   }
   let { w, h } = doc;
   drawOverlay();
@@ -174,7 +272,8 @@ function draw() {
   }
 }
 export function pick(x, y) {
-  if (x >= 0 && y >= 0 && x < doc.w && y < doc.h) {
+  const [, , w, h] = area();
+  if (x >= 0 && y >= 0 && x < w && y < h) {
     let [r, g, b, a] = art.getContext('2d').getImageData(x, y, 1, 1).data;
     if (a) set({ fg: hex(rgb(r, g, b)), chosen: [] });
   }
@@ -194,7 +293,13 @@ function apply(x: number, y: number, pressure: number) {
       path,
     } = drag,
     { w, h, indexed } = base,
-    L = current(base);
+    L = current(base),
+    // Map strokes find their pixel through drag.locate: a tile pixel when linked, a map
+    // pixel when unlinked. The selection and alpha lock belong to the tileset only.
+    locate: ((x: number, y: number) => number) | null = drag.locate || null,
+    W = drag.W || w,
+    lockAlpha = L.alpha && drag.linked !== false,
+    index = (x: number, y: number) => (locate ? locate(x, y) : inside(x, y) ? y * w + x : -1);
   const size = clamp(Math.round(ui.size * (ui.pressureSize ? pressure : 1)), 1, 256),
     alpha = (ui.opacity / 100) * (ui.pressureOpacity ? pressure : 1);
   // A pixel and its symmetry copies. Tiling wraps strokes, shapes and brush footprints
@@ -209,14 +314,18 @@ function apply(x: number, y: number, pressure: number) {
     for (const [u, t] of spots(x, y)) put(u, t, v, opacity);
   };
   const put = (x, y, v, opacity) => {
-    if (!inside(x, y)) return;
-    let i = y * w + x,
-      old = original[i];
-    if ((sel && !sel[i]) || (L.alpha && !(old >>> 24))) return;
+    const i = index(x, y);
+    if (i < 0) return;
+    let old = original[i];
+    if ((!locate && sel && !sel[i]) || (lockAlpha && !(old >>> 24))) return;
     // Within one stroke each pixel keeps its strongest coverage. Overlapping dabs
     // never fade earlier, stronger dabs (soft brushes, pressure, low opacity).
     if (opacity < drag.cover[i]) return;
     drag.cover[i] = opacity;
+    if (locate) {
+      x = i % W;
+      y = (i / W) | 0;
+    }
     if (['Pencil', 'Eraser', 'Brush'].includes(tool)) {
       let a = drag.damage || (drag.damage = [x, y, x + 1, y + 1]);
       a[0] = Math.min(x - 2, a[0]);
@@ -230,12 +339,12 @@ function apply(x: number, y: number, pressure: number) {
       return;
     }
     if (tool === 'Eraser') {
-      if (!L.alpha) p[i] = erase(old, opacity);
+      if (!lockAlpha) p[i] = erase(old, opacity);
       return;
     }
     if (ui.mask) v = 0xffffffff;
-    let t = L.alpha ? (old >>> 24) / 255 : opacity + ((old >>> 24) / 255) * (1 - opacity),
-      n = opacity >= 1 ? v : mix(old, v, L.alpha ? opacity : opacity / (t || 1));
+    let t = lockAlpha ? (old >>> 24) / 255 : opacity + ((old >>> 24) / 255) * (1 - opacity),
+      n = opacity >= 1 ? v : mix(old, v, lockAlpha ? opacity : opacity / (t || 1));
     if (indexed) n = nearest(n, drag.palette);
     p[i] = (n & 0xffffff) | (Math.round(t * 255) << 24);
   };
@@ -312,8 +421,8 @@ function apply(x: number, y: number, pressure: number) {
       ) {
         // The corner pixel goes back to its original color in every symmetry copy.
         for (const [zx, zy] of spots(z[0], z[1])) {
-          if (!inside(zx, zy)) continue;
-          const i = zy * w + zx;
+          const i = index(zx, zy);
+          if (i < 0) continue;
           p[i] = original[i];
           drag.cover[i] = 0;
         }
@@ -420,6 +529,9 @@ function apply(x: number, y: number, pressure: number) {
     }
   }
   drag.prev = [x, y];
+  // Linked strokes give new tiles to empty cells as they reach them.
+  if (drag.claimed && drag.cells !== doc.tilemap?.cells)
+    preview({ ...doc, tilemap: { ...doc.tilemap!, cells: drag.cells } });
   redraw();
 }
 /**
@@ -466,6 +578,7 @@ export function nudgeMove(key: string, big: boolean) {
 }
 function cancel() {
   ui.xf?.abort();
+  if (drag?.map) forceMap = true;
   if (drag?.base) {
     preview(drag.base);
     select(drag.selection);
@@ -491,6 +604,241 @@ function swiped(g) {
   return (
     Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) * 0.5 && Math.abs(g.end.d / (g.start.d || 1) - 1) < 0.2
   );
+}
+// ---------------------------------------------------------------------------
+// Map view gestures
+
+export const TILE_TOOLS = ['Tile stamp', 'Tile erase', 'Tile fill', 'Tile pick', 'Cell select'];
+/** Pixel tools that paint on the map. The rest work on the whole tileset only. */
+export const MAP_PIXEL_TOOLS = ['Pencil', 'Brush', 'Eraser', 'Line', 'Rectangle', 'Ellipse', 'Polygon'];
+/** The brush the tile tools place: the picked tile or stamp, else the first tile. */
+export function tileBrush(): Brush {
+  const b = ui.tileBrush as Brush | undefined;
+  return b && b.cells.length === b.w * b.h ? b : { w: 1, h: 1, cells: [0] };
+}
+/** Painting is linked unless switched off; Shift turns it around for one stroke. */
+export const linkedPainting = (shift = false) => !ui.unlinked !== shift;
+const cellAt = (x: number, y: number) => {
+  const tm = doc.tilemap!,
+    s = tm.size;
+  if (x < 0 || y < 0 || x >= tm.cols * s || y >= tm.rows * s) return null;
+  const cx = Math.floor(x / s),
+    cy = Math.floor(y / s);
+  return { cx, cy, i: cy * tm.cols + cx };
+};
+function mapDown(e, a: number, b: number, tool: string) {
+  const tm = doc.tilemap!,
+    hit = cellAt(a, b);
+  if (e.altKey && TILE_TOOLS.includes(ui.tool)) tool = 'Tile pick';
+  if (!hit && tool !== 'Cell select') return;
+  if (tool === 'Eyedropper') return pick(a, b);
+  if (tool === 'Tile pick') {
+    const r = tm.cells[hit.i];
+    if (r === EMPTY) return notify('Empty cell');
+    set({ tileBrush: { w: 1, h: 1, cells: [r] }, tool: 'Tile stamp' });
+    return;
+  }
+  if (!editable()) return;
+  if (tool === 'Cell select') {
+    const c = hit || cellAt(clamp(a, 0, tm.cols * tm.size - 1), clamp(b, 0, tm.rows * tm.size - 1));
+    const r = ui.cellSel;
+    if (r && c.cx >= r[0] && c.cy >= r[1] && c.cx < r[0] + r[2] && c.cy < r[1] + r[3])
+      drag = { map: true, tool: 'Cell move', base: doc, start: [c.cx, c.cy], rect: r };
+    else {
+      drag = { map: true, tool, start: [c.cx, c.cy] };
+      set({ cellSel: [c.cx, c.cy, 1, 1] });
+    }
+    return;
+  }
+  if (['Tile stamp', 'Tile erase', 'Tile fill'].includes(tool)) {
+    pausePlayback();
+    drag = { map: true, tool, base: doc, start: [hit.cx, hit.cy], at: null };
+    mapTiles(hit.cx, hit.cy);
+    return;
+  }
+  if (!MAP_PIXEL_TOOLS.includes(tool))
+    return notify(tool + ' works in Tileset view · on the map use the tile tools or a brush');
+  const linked = linkedPainting(e.shiftKey);
+  if (linked && current(doc).locked) return notify('Layer locked');
+  pausePlayback();
+  ui.mask = false;
+  const common = {
+    map: true,
+    linked,
+    tool,
+    pen: e.pointerType === 'pen',
+    start: [a, b],
+    prev: [a, b],
+    selection: sel,
+    c: col(e.button === 2 ? ui.bg : ui.fg),
+    path: [],
+    palette: doc.palette.map(col),
+    wrap: null,
+    sym: null,
+    extra: [],
+    ramp:
+      ui.shade && ['Pencil', 'Brush'].includes(tool)
+        ? shadeSteps(doc.palette, e.button === 2 ? -1 : 1)
+        : null,
+  };
+  const s = tm.size,
+    [mw] = mapSize(tm);
+  if (linked) {
+    // A stroke that reaches empty cells gives each a free tile. With none left, a row of
+    // tiles is ready; it is dropped again when the stroke gives out no tile.
+    let work = doc,
+      free = freeTiles(doc),
+      grew = false;
+    if (!free.length && tm.cells.includes(EMPTY))
+      try {
+        work = growRows(doc, 1);
+        free = freeTiles(work);
+        grew = true;
+      } catch {}
+    const original = current(work).p,
+      p = original.slice(),
+      W = work.w;
+    drag = {
+      ...common,
+      base: doc,
+      work,
+      grew,
+      free,
+      cells: tm.cells,
+      claimed: false,
+      p,
+      original,
+      W,
+      cover: new Float32Array(p.length),
+      locate: (x: number, y: number) => {
+        const c = cellAt(x, y);
+        if (!c) return -1;
+        let r = drag.cells[c.i];
+        if (r === EMPTY) {
+          r = drag.free.shift();
+          if (r == null) {
+            drag.full = true;
+            return -1;
+          }
+          drag.cells = drag.cells.slice();
+          drag.cells[c.i] = r;
+          drag.claimed = true;
+        }
+        if (!inGrid(work, r)) return -1;
+        return (refY(r) * s + (y % s)) * W + refX(r) * s + (x % s);
+      },
+    };
+    preview(editPixels(work, p));
+  } else {
+    // Unlinked: paint the map as shown, then keep what changed as overrides.
+    const original = pixels(art),
+      p = original.slice();
+    drag = {
+      ...common,
+      base: doc,
+      p,
+      original,
+      W: mw,
+      cover: new Float32Array(p.length),
+      locate: (x: number, y: number) => {
+        const c = cellAt(x, y);
+        return c && tm.cells[c.i] !== EMPTY ? y * mw + x : -1;
+      },
+    };
+  }
+  apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
+}
+/** Tile tools: place, erase or fill at a cell. Bigger brushes step by their own size. */
+function mapTiles(cx: number, cy: number) {
+  const g = drag,
+    b = g.tool === 'Tile erase' ? emptyBrush(1, 1) : tileBrush(),
+    x = g.tool === 'Tile fill' ? cx : g.start[0] + Math.floor((cx - g.start[0]) / b.w) * b.w,
+    y = g.tool === 'Tile fill' ? cy : g.start[1] + Math.floor((cy - g.start[1]) / b.h) * b.h;
+  if (g.at && g.at[0] === x && g.at[1] === y) return;
+  g.at = [x, y];
+  const tm = doc.tilemap!;
+  if (x < 0 || y < 0 || x >= tm.cols || y >= tm.rows) return;
+  const next = g.tool === 'Tile fill' ? fillCells(tm, x, y, b) : stamp(tm, x, y, b);
+  if (next !== tm) preview({ ...doc, tilemap: next });
+}
+function mapMove(x: number, y: number, pressure: number) {
+  const tm = doc.tilemap!,
+    s = tm.size;
+  if (drag.tool === 'Cell select' || drag.tool === 'Cell move' || drag.tool.startsWith('Tile ')) {
+    const cx = clamp(Math.floor(x / s), 0, tm.cols - 1),
+      cy = clamp(Math.floor(y / s), 0, tm.rows - 1);
+    if (drag.tool === 'Cell select') {
+      const [a, b] = drag.start;
+      set({ cellSel: [Math.min(a, cx), Math.min(b, cy), Math.abs(cx - a) + 1, Math.abs(cy - b) + 1] });
+    } else if (drag.tool === 'Cell move') {
+      const dx = cx - drag.start[0],
+        dy = cy - drag.start[1],
+        r = drag.rect;
+      preview({ ...drag.base, tilemap: moveCells(drag.base.tilemap, r, dx, dy) });
+      set({ cellSel: [r[0] + dx, r[1] + dy, r[2], r[3]] });
+    } else mapTiles(Math.floor(x / s), Math.floor(y / s));
+    return;
+  }
+  const [mw, mh] = mapSize(tm);
+  apply(clamp(x, -mw, mw * 2), clamp(y, -mh, mh * 2), pressure);
+}
+function mapUp(g) {
+  const { tool, base } = g;
+  if (tool === 'Cell select') return;
+  if (tool === 'Cell move' || tool.startsWith('Tile ')) {
+    if (doc !== base)
+      commit(
+        { 'Cell move': 'Move cells', 'Tile stamp': 'Place tiles', 'Tile erase': 'Erase tiles' }[tool] ||
+          'Fill tiles',
+        doc,
+        base,
+      );
+    return;
+  }
+  if (g.linked) {
+    // Without new tiles, a row added for them in advance is dropped again.
+    let next = doc;
+    if (g.grew && !g.claimed) next = editPixels(base, g.p.slice(0, base.w * base.h));
+    if (g.full) notify('The tileset is full · empty cells past the last free tile stay empty');
+    commit(tool, next, base);
+    return;
+  }
+  const tm = strokeOverrides(base.tilemap, g.original, g.p);
+  forceMap = true;
+  if (tm !== base.tilemap) commit(tool + ' (unlinked)', { ...base, tilemap: tm }, base);
+  else preview(base);
+}
+const counted = new WeakMap<number[], Map<number, number>>();
+/** Status text for the tile or cell under the pointer. */
+function tileInfo(x: number, y: number) {
+  if (!mapOn(doc)) return '';
+  const tm = doc.tilemap!,
+    s = tm.size;
+  if (mapView()) {
+    const c = cellAt(x, y);
+    if (!c) return '';
+    const r = tm.cells[c.i];
+    return (
+      '   Cell ' +
+      c.cx +
+      ', ' +
+      c.cy +
+      (r >= 0 ? ' · tile ' + refX(r) + ', ' + refY(r) : ' · empty') +
+      (tm.overrides?.[c.i] ? ' · unlinked' : '')
+    );
+  }
+  if (!inside(x, y) || x >= Math.floor(doc.w / s) * s || y >= Math.floor(doc.h / s) * s) return '';
+  let n = counted.get(tm.cells);
+  if (!n) counted.set(tm.cells, (n = usage(tm)));
+  const tx = Math.floor(x / s),
+    ty = Math.floor(y / s),
+    k = n.get(ref(tx, ty)) || 0;
+  return '   Tile ' + tx + ', ' + ty + ' · on the map ' + k + (k === 1 ? ' time' : ' times');
+}
+/** The hovered cell in Map view, which outlines every cell showing the same tile. */
+function hover(x: number, y: number) {
+  const i = mapView() ? (cellAt(x, y)?.i ?? null) : null;
+  if (i !== (ui.cellHover ?? null)) set({ cellHover: i });
 }
 function down(e) {
   if (e.button === 2 && ui.opts.rightMenu) return set({ radial: [e.clientX, e.clientY] });
@@ -536,6 +884,8 @@ function down(e) {
     drag = { tool, x: e.clientX, y: e.clientY };
     return;
   }
+  if (mapView()) return mapDown(e, a, b, tool);
+  if (TILE_TOOLS.includes(tool)) return notify(tool + ' works in Map view');
   if (!inside(a, b)) return;
   if (
     doc.sheet.cols * doc.sheet.rows > 1 &&
@@ -614,14 +964,16 @@ function down(e) {
 }
 function move(e) {
   let [x, y] = coords(e.clientX, e.clientY).map(Math.floor);
-  let pos = document.getElementById('coords');
-  if (pos) pos.textContent = inside(x, y) ? 'X ' + x + '   Y ' + y : '—';
+  let pos = document.getElementById('coords'),
+    shown = mapView() ? !!cellAt(x, y) : inside(x, y);
+  if (pos) pos.textContent = shown ? 'X ' + x + '   Y ' + y + tileInfo(x, y) : '—';
+  hover(x, y);
   let cursor = document.getElementById('cursor');
   if (cursor) {
-    let [l, t] = region(),
+    let [l, t] = area(),
       s = ui.size;
     cursor.style.cssText =
-      inside(x, y) && ['Pencil', 'Brush', 'Eraser'].includes(ui.tool)
+      shown && ['Pencil', 'Brush', 'Eraser'].includes(ui.tool)
         ? 'left:' +
           (x - l - (s >> 1)) * ui.zoom +
           'px;top:' +
@@ -670,6 +1022,7 @@ function move(e) {
     x = Math.round((x + drag.prev[0] * ui.smooth) / (1 + ui.smooth));
     y = Math.round((y + drag.prev[1] * ui.smooth) / (1 + ui.smooth));
   }
+  if (drag.map) return mapMove(x, y, drag.pen ? e.pressure : 1);
   apply(clamp(x, -doc.w, doc.w * 2), clamp(y, -doc.h, doc.h * 2), drag.pen ? e.pressure : 1);
 }
 function up(e) {
@@ -701,6 +1054,7 @@ function up(e) {
   let { tool, base, start, prev, ramp } = g;
   last = null;
   drag = null;
+  if (g.map) return mapUp(g);
   if (!base) return;
   if (['Marquee', 'Oval select', 'Lasso', 'Polygon select', 'Crop', 'Wand', 'Select color'].includes(tool)) {
     preview(base);
@@ -779,6 +1133,82 @@ function LightSides({ view, region: [l, t, w, h], z }: { view: any; region: numb
     </div>
   );
 }
+/**
+ * Map view marks, drawn in cell units over the map: the cell grid, overrides, every cell
+ * showing the hovered cell's tile, the cell selection and the brush about to be placed.
+ */
+function MapMarks({ z }: { z: number }) {
+  const tm = doc.tilemap!,
+    { cols, rows, size } = tm,
+    h = ui.cellHover,
+    r = h != null ? tm.cells[h] : EMPTY,
+    b = ui.tool === 'Tile stamp' ? tileBrush() : ui.tool === 'Tile erase' ? emptyBrush(1, 1) : null,
+    sel = ui.cellSel as number[] | null,
+    same: number[] = [];
+  if (r >= 0) tm.cells.forEach((x, i) => x === r && same.push(i));
+  const cellRect = (i: number, cls: string, k: string | number = i) => (
+    <rect key={k} className={cls} x={i % cols} y={Math.floor(i / cols)} width={1} height={1} />
+  );
+  return (
+    <svg
+      className="mapmarks"
+      viewBox={'0 0 ' + cols + ' ' + rows}
+      preserveAspectRatio="none"
+      style={{ width: cols * size * z, height: rows * size * z }}
+    >
+      {ui.mapGrid &&
+        Array.from({ length: cols + rows - 2 }, (_, k) =>
+          k < cols - 1 ? (
+            <line key={'v' + k} className="cellline" x1={k + 1} y1={0} x2={k + 1} y2={rows} />
+          ) : (
+            <line key={'h' + k} className="cellline" x1={0} y1={k - cols + 2} x2={cols} y2={k - cols + 2} />
+          ),
+        )}
+      {Object.keys(tm.overrides || {}).map((k) => {
+        const i = +k,
+          x = (i % cols) + 1,
+          y = Math.floor(i / cols);
+        return (
+          <path
+            key={'o' + k}
+            className="unlinked"
+            d={'M' + (x - 0.3) + ' ' + y + 'H' + x + 'V' + (y + 0.3) + 'z'}
+          />
+        );
+      })}
+      {same.map((i) => cellRect(i, i === h ? 'hovered' : 'linked', 's' + i))}
+      {r < 0 && h != null && cellRect(h, 'hovered', 'h')}
+      {b && h != null && (
+        <rect
+          className="ghost"
+          x={h % cols}
+          y={Math.floor(h / cols)}
+          width={Math.min(b.w, cols - (h % cols))}
+          height={Math.min(b.h, rows - Math.floor(h / cols))}
+        />
+      )}
+      {sel && <rect className="cellsel" x={sel[0]} y={sel[1]} width={sel[2]} height={sel[3]} />}
+    </svg>
+  );
+}
+/** The Tileset and Map switch over the canvas of a tileset project. */
+function ViewSwitch() {
+  return (
+    <div className="viewswitch" onPointerDown={(e) => e.stopPropagation()}>
+      {['Tileset', 'Map'].map((v) => (
+        <button
+          key={v}
+          type="button"
+          className={(mapView() ? 'Map' : 'Tileset') === v ? 'active' : ''}
+          title={v + ' view (Shift+Tab switches)'}
+          onClick={() => execute(v + ' view')}
+        >
+          {v}
+        </button>
+      ))}
+    </div>
+  );
+}
 export function Stage() {
   useLayoutEffect(() => {
     if (!ui.zoom) fit();
@@ -804,11 +1234,14 @@ export function Stage() {
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
   }, []);
-  const [l, t, w, h] = region(),
+  const [l, t, w, h] = area(),
+    mv = mapView(),
+    cw = mv ? w : doc.w,
+    chh = mv ? h : doc.h,
     z = ui.zoom,
     s = doc.sheet,
-    N = s.rows * s.cols,
-    style = { width: doc.w * z, height: doc.h * z, left: -l * z, top: -t * z },
+    N = mv ? 0 : s.rows * s.cols,
+    style = { width: cw * z, height: chh * z, left: -l * z, top: -t * z },
     // The inbetween light table, hidden while playing or previewing.
     lt = lightTableSettings(ui.opts.lightTable),
     light =
@@ -862,32 +1295,38 @@ export function Stage() {
         }}
       >
         <canvas
+          key={mv ? 'map' : 'sheet'}
           ref={(e) => {
             art = e;
           }}
-          width={doc.w}
-          height={doc.h}
-          style={{ ...style, visibility: ui.previewImage ? 'hidden' : 'visible' }}
+          width={cw}
+          height={chh}
+          style={{ ...style, visibility: ui.previewImage && !mv ? 'hidden' : 'visible' }}
         />
-        {ui.previewImage && <img src={ui.previewImage} style={{ ...style, position: 'absolute' }} />}
-        <canvas
-          ref={(e) => {
-            overlay = e;
-          }}
-          width={doc.w}
-          height={doc.h}
-          style={style}
-        />
-        <canvas
-          ref={(e) => {
-            onion = e;
-          }}
-          className="onion"
-          width={doc.w}
-          height={doc.h}
-          style={{ ...style, zIndex: -1, visibility: ui.previewImage ? 'hidden' : 'visible' }}
-        />
-        {light.outline && (
+        {ui.previewImage && !mv && <img src={ui.previewImage} style={{ ...style, position: 'absolute' }} />}
+        {!mv && (
+          <canvas
+            ref={(e) => {
+              overlay = e;
+            }}
+            width={doc.w}
+            height={doc.h}
+            style={style}
+          />
+        )}
+        {!mv && (
+          <canvas
+            ref={(e) => {
+              onion = e;
+            }}
+            className="onion"
+            width={doc.w}
+            height={doc.h}
+            style={{ ...style, zIndex: -1, visibility: ui.previewImage ? 'hidden' : 'visible' }}
+          />
+        )}
+        {mv && <MapMarks z={z} />}
+        {!mv && light.outline && (
           <svg
             className="midline"
             viewBox={'0 0 ' + doc.w + ' ' + doc.h}
@@ -926,45 +1365,47 @@ export function Stage() {
               />
             );
           })}
-        {doc.guides.map(([x, y], i) => (
-          <i
-            key={i}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }}
-            onPointerMove={(e) => {
-              if (!e.buttons) return;
-              e.stopPropagation();
-              let [u, v] = coords(e.clientX, e.clientY).map(Math.round);
-              if (x < 0) e.currentTarget.style.top = (v - t) * z + 'px';
-              else e.currentTarget.style.left = (u - l) * z + 'px';
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              let [u, v] = coords(e.clientX, e.clientY).map(Math.round);
-              commit('Drag guide', {
-                ...doc,
-                guides: doc.guides.map((g, j) =>
-                  i !== j ? g : x < 0 ? [-1, clamp(v, 0, doc.h)] : [clamp(u, 0, doc.w), -1],
-                ),
-              });
-            }}
-            style={{
-              position: 'absolute',
-              left: x < 0 ? 0 : (x - l) * z,
-              top: y < 0 ? 0 : (y - t) * z,
-              width: x < 0 ? '100%' : 1,
-              height: y < 0 ? '100%' : 1,
-              background: 'cyan',
-              cursor: x < 0 ? 'ns-resize' : 'ew-resize',
-              pointerEvents: 'auto',
-              touchAction: 'none',
-              zIndex: 8,
-            }}
-          />
-        ))}
+        {!mv &&
+          doc.guides.map(([x, y], i) => (
+            <i
+              key={i}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!e.buttons) return;
+                e.stopPropagation();
+                let [u, v] = coords(e.clientX, e.clientY).map(Math.round);
+                if (x < 0) e.currentTarget.style.top = (v - t) * z + 'px';
+                else e.currentTarget.style.left = (u - l) * z + 'px';
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                let [u, v] = coords(e.clientX, e.clientY).map(Math.round);
+                commit('Drag guide', {
+                  ...doc,
+                  guides: doc.guides.map((g, j) =>
+                    i !== j ? g : x < 0 ? [-1, clamp(v, 0, doc.h)] : [clamp(u, 0, doc.w), -1],
+                  ),
+                });
+              }}
+              style={{
+                position: 'absolute',
+                left: x < 0 ? 0 : (x - l) * z,
+                top: y < 0 ? 0 : (y - t) * z,
+                width: x < 0 ? '100%' : 1,
+                height: y < 0 ? '100%' : 1,
+                background: 'cyan',
+                cursor: x < 0 ? 'ns-resize' : 'ew-resize',
+                pointerEvents: 'auto',
+                touchAction: 'none',
+                zIndex: 8,
+              }}
+            />
+          ))}
         {ui.cellGrid &&
+          !mv &&
           (s.slice || s.pivot) &&
           Array.from({ length: ui.isolated != null ? 1 : Math.min(2048, N) }, (_, i) => {
             let [x, y] = cell(s, ui.isolated ?? i);
@@ -1001,11 +1442,12 @@ export function Stage() {
           })}
         <div id="cursor" style={{ display: 'none' }} />
       </div>
-      {lt.on && lt.mode === 'Side by side' && (light.prev != null || light.next != null) && (
+      {!mv && lt.on && lt.mode === 'Side by side' && (light.prev != null || light.next != null) && (
         <LightSides view={light} region={[l, t, w, h]} z={z} />
       )}
-      <TransformBox l={l} t={t} z={z} />
-      <SymmetryGuide toDoc={coords} />
+      {!mv && <TransformBox l={l} t={t} z={z} />}
+      {!mv && <SymmetryGuide toDoc={coords} />}
+      {mapOn(doc) && <ViewSwitch />}
       {ui.rulers &&
         [w, h].map((n, i) => {
           let step = 2 ** Math.ceil(Math.log2(48 / z));

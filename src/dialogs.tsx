@@ -7,6 +7,7 @@ import { SelectDialog } from './selectdialogs';
 import { Conflict, Export, Gallery, Geometry, Linked, Mode, NewProject, Sheet } from './projects';
 import { api, commit, doc, fork, library, load, modal, notify, opt, refresh, sel, set, ui } from './session';
 import { SymmetryOptions } from './symmetryguide';
+import { TilesetDialog } from './tiles';
 import { Offset, Outline } from './tooldialogs';
 import { B, Check, Choice, Num, Range } from './widgets';
 function Devices() {
@@ -118,7 +119,10 @@ function Preferences() {
           <Check label="Disable automatic pixel grid" value={o.noGrid} on={(noGrid) => opt({ noGrid })} />
           <Num label="Grid spacing" min={1} value={o.grid} on={(grid) => opt({ grid })} />
           <h3>Studio panels</h3>
-          {(o.order || ['Color', 'Swatches', 'Layers']).map((n, i, a) => (
+          {[
+            ...(o.order || []),
+            ...['Color', 'Swatches', 'Layers', 'Tiles'].filter((k) => !(o.order || []).includes(k)),
+          ].map((n, i, a) => (
             <div className="row" key={n}>
               {n}
               <span />
@@ -150,7 +154,11 @@ function Preferences() {
               Load {n}
             </B>
           ))}
-          <B on={() => opt({ closed: {}, detached: {}, order: ['Color', 'Swatches', 'Layers'], dock: 284 })}>
+          <B
+            on={() =>
+              opt({ closed: {}, detached: {}, order: ['Color', 'Swatches', 'Layers', 'Tiles'], dock: 284 })
+            }
+          >
             Reset layout
           </B>
         </>
@@ -353,6 +361,8 @@ function Content({ t }) {
       return <Preferences />;
     case 'Export':
       return <Export />;
+    case 'Tileset':
+      return <TilesetDialog />;
     case 'Linked PNG':
       return ui.conflict ? <Conflict /> : <Linked />;
     case 'PNG conflict':
