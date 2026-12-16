@@ -46,6 +46,7 @@ import {
   emptyBrush,
   fillCells,
   freeTiles,
+  grid,
   growRows,
   inGrid,
   mapOn,
@@ -84,6 +85,8 @@ import {
   type Placed,
 } from './brushes';
 import { TransformBox } from './transformbox';
+import { paintTerrain, terrainMisses, terrainRegion } from './terrain';
+import { chosenSet, chosenTerrain, endMarking, markAt, TerrainMarks, terrainShown } from './terrainui';
 export let execute: (cmd: string) => void;
 export function commands(fn) {
   execute = fn;
@@ -728,6 +731,22 @@ function mapDown(e, a: number, b: number, tool: string) {
     }
     return;
   }
+  if (tool === 'Terrain' || tool === 'Terrain fill') {
+    const [, k] = chosenSet();
+    if (k < 0) return notify('Add a terrain set first · Tiles panel → Terrain');
+    pausePlayback();
+    const t = e.button === 2 ? 0 : chosenTerrain(tm.terrains![k]);
+    if (tool === 'Terrain fill') {
+      const region = terrainRegion(tm, k, hit.cx, hit.cy);
+      if (!region.length) return notify('Terrain fill starts on terrain or an empty cell');
+      drag = { map: true, tool, base: doc };
+      preview({ ...doc, tilemap: paintTerrain(tm, k, region, t) });
+      return;
+    }
+    drag = { map: true, tool, base: doc, k, t, painted: new Set<number>() };
+    mapTerrain(hit.i);
+    return;
+  }
   if (['Tile stamp', 'Tile erase', 'Tile fill'].includes(tool)) {
     pausePlayback();
     drag = { map: true, tool, base: doc, start: [hit.cx, hit.cy], at: null };
@@ -829,6 +848,13 @@ function mapDown(e, a: number, b: number, tool: string) {
   }
   apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
 }
+/** Terrain tool: paints the cells of the drag so far over the map it started on. */
+function mapTerrain(i: number) {
+  const g = drag;
+  if (g.painted.has(i)) return;
+  g.painted.add(i);
+  preview({ ...g.base, tilemap: paintTerrain(g.base.tilemap, g.k, [...g.painted], g.t) });
+}
 /** Tile tools: place, erase or fill at a cell. Bigger brushes step by their own size. */
 function mapTiles(cx: number, cy: number) {
   const g = drag,
@@ -845,6 +871,12 @@ function mapTiles(cx: number, cy: number) {
 function mapMove(x: number, y: number, pressure: number) {
   const tm = doc.tilemap!,
     s = tm.size;
+  if (drag.tool === 'Terrain') {
+    const c = cellAt(clamp(x, 0, tm.cols * s - 1), clamp(y, 0, tm.rows * s - 1));
+    if (c) mapTerrain(c.i);
+    return;
+  }
+  if (drag.tool === 'Terrain fill') return;
   if (drag.tool === 'Cell select' || drag.tool === 'Cell move' || drag.tool.startsWith('Tile ')) {
     const cx = clamp(Math.floor(x / s), 0, tm.cols - 1),
       cy = clamp(Math.floor(y / s), 0, tm.rows - 1);
@@ -866,11 +898,16 @@ function mapMove(x: number, y: number, pressure: number) {
 function mapUp(g) {
   const { tool, base } = g;
   if (tool === 'Cell select') return;
-  if (tool === 'Cell move' || tool.startsWith('Tile ')) {
+  if (tool === 'Cell move' || tool.startsWith('Tile ') || tool.startsWith('Terrain')) {
     if (doc !== base)
       commit(
-        { 'Cell move': 'Move cells', 'Tile stamp': 'Place tiles', 'Tile erase': 'Erase tiles' }[tool] ||
-          'Fill tiles',
+        {
+          'Cell move': 'Move cells',
+          'Tile stamp': 'Place tiles',
+          'Tile erase': 'Erase tiles',
+          Terrain: 'Paint terrain',
+          'Terrain fill': 'Fill terrain',
+        }[tool] || 'Fill tiles',
         doc,
         base,
       );
@@ -906,7 +943,8 @@ function tileInfo(x: number, y: number) {
       c.cy +
       (r >= 0 ? ' · tile ' + refX(r) + ', ' + refY(r) : ' · empty') +
       (ORIENT_NAMES[orientOf(r)] ? ' · ' + ORIENT_NAMES[orientOf(r)] : '') +
-      (tm.overrides?.[c.i] ? ' · unlinked' : '')
+      (tm.overrides?.[c.i] ? ' · unlinked' : '') +
+      (chosenSet()[1] >= 0 && terrainMisses(tm, chosenSet()[1]).has(c.i) ? ' · no exact terrain tile' : '')
     );
   }
   if (!inside(x, y) || x >= Math.floor(doc.w / s) * s || y >= Math.floor(doc.h / s) * s) return '';
@@ -967,7 +1005,16 @@ function down(e) {
     return;
   }
   if (mapView()) return mapDown(e, a, b, tool);
-  if (TILE_TOOLS.includes(tool)) return notify(tool + ' works in Map view');
+  // In Tileset view the Terrain tool marks the corners, sides and centers of tiles.
+  if (tool === 'Terrain' && mapOn(doc)) {
+    if (!editable()) return;
+    const [fx, fy] = coords(e.clientX, e.clientY),
+      size = doc.tilemap!.size;
+    drag = { tool, marking: true };
+    markAt(fx / size, fy / size, e.button === 2, true);
+    return;
+  }
+  if (TILE_TOOLS.includes(tool) || tool === 'Terrain fill') return notify(tool + ' works in Map view');
   if (!inside(a, b)) return;
   if (
     doc.sheet.cols * doc.sheet.rows > 1 &&
@@ -1165,6 +1212,11 @@ function move(e) {
     x = Math.round((x + drag.prev[0] * ui.smooth) / (1 + ui.smooth));
     y = Math.round((y + drag.prev[1] * ui.smooth) / (1 + ui.smooth));
   }
+  if (drag.marking) {
+    const [fx, fy] = coords(e.clientX, e.clientY),
+      size = doc.tilemap!.size;
+    return markAt(fx / size, fy / size, false, false);
+  }
   if (drag.map) return mapMove(x, y, drag.pen ? e.pressure : 1);
   apply(clamp(x, -doc.w, doc.w * 2), clamp(y, -doc.h, doc.h * 2), drag.pen ? e.pressure : 1);
 }
@@ -1197,6 +1249,7 @@ function up(e) {
   let { tool, base, start, prev, ramp } = g;
   last = null;
   drag = null;
+  if (g.marking) return endMarking();
   if (g.map) return mapUp(g);
   if (!base) return;
   if (['Marquee', 'Oval select', 'Lasso', 'Polygon select', 'Crop', 'Wand', 'Select color'].includes(tool)) {
@@ -1323,6 +1376,36 @@ function MapMarks({ z }: { z: number }) {
               key={'t' + i}
               className={'turned' + ([1, 2, 4, 7].includes(o) ? ' mirrored' : '')}
               d={'M' + pt(0.4, 0) + 'L' + pt(0.18, 0.16) + 'L' + pt(0.18, -0.16) + 'z'}
+            />
+          );
+        })}
+      {chosenSet()[1] >= 0 &&
+        [...terrainMisses(tm, chosenSet()[1])].map((i) => {
+          const x = (i % cols) + 0.5,
+            y = Math.floor(i / cols) + 0.5;
+          return (
+            <path
+              key={'m' + i}
+              className="terrainmiss"
+              d={
+                'M' +
+                x +
+                ' ' +
+                (y - 0.2) +
+                'L' +
+                (x + 0.2) +
+                ' ' +
+                y +
+                'L' +
+                x +
+                ' ' +
+                (y + 0.2) +
+                'L' +
+                (x - 0.2) +
+                ' ' +
+                y +
+                'z'
+              }
             />
           );
         })}
@@ -1488,6 +1571,17 @@ export function Stage() {
           />
         )}
         {mv && <MapMarks z={z} />}
+        {!mv && mapOn(doc) && terrainShown() && ui.isolated == null && chosenSet()[0] && (
+          <div
+            className="terrainoverlay"
+            style={{
+              width: grid(doc).cols * doc.tilemap!.size * z,
+              height: grid(doc).rows * doc.tilemap!.size * z,
+            }}
+          >
+            <TerrainMarks set={chosenSet()[0]!} cols={grid(doc).cols} rows={grid(doc).rows} />
+          </div>
+        )}
         {!mv && light.outline && (
           <svg
             className="midline"

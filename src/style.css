@@ -2001,3 +2001,100 @@ button.flip svg {
     grid-template-columns: 1fr;
   }
 }
+/* Terrain sets: marks over tiles, mismatched cells and the Terrain part of the Tiles panel. */
+svg.terrainmarks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.terrainmarks path {
+  stroke: #000a;
+  stroke-width: 0.02;
+  opacity: 0.9;
+}
+.terrainmarks .weightless {
+  stroke: #ff6b6b;
+  stroke-width: 0.06;
+  fill: none;
+}
+.terrainoverlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.mapmarks .terrainmiss {
+  fill: #ff9f1c;
+  stroke: #000a;
+  stroke-width: 1px;
+}
+/* With the terrain controls the Tiles panel scrolls as a whole, so nothing is squeezed away. */
+.tilespanel:has(.terrainsection) {
+  overflow-y: auto;
+}
+.tilespanel:has(.terrainsection) > .tilebox {
+  flex-shrink: 0;
+}
+.terrainsection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 14px 8px;
+}
+.terrainsection .row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.terrainsection input:not([type]) {
+  flex: 1;
+  min-width: 80px;
+}
+.terrainsection input[type='color'] {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.terrainsection small {
+  color: var(--muted);
+}
+.terrainsection small.warn {
+  color: #ffb86b;
+}
+.terrainswatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.terrainswatches button {
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid #0008;
+}
+.terrainswatches button.active {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+.context .terrainswatches {
+  margin: 0 4px;
+}
+.missingmarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.marksdiagram {
+  width: 22px;
+  height: 22px;
+  background: #ffffff14;
+  border: 1px dashed #ffffff40;
+  border-radius: 2px;
+}

@@ -39,6 +39,7 @@ import {
   type Turn,
 } from './tilemap';
 import { B, Check, Float, Num } from './widgets';
+import { chosenSet, endMarking, markAt, TerrainMarks, TerrainSection, terrainShown } from './terrainui';
 
 export const TILE_COMMANDS = [
   'Tileset…',
@@ -52,6 +53,9 @@ export const TILE_COMMANDS = [
   'Flip tiles vertically',
   'Turn tiles clockwise',
   'Turn tiles counter-clockwise',
+  'Terrain',
+  'Terrain fill',
+  'Terrain sets',
   'Linked painting',
   'Cell grid',
   'Relink cells',
@@ -73,7 +77,12 @@ export function showView(v: 'Tileset' | 'Map') {
   set({
     view: v,
     viewTools: tools,
-    tool: v === 'Tileset' && TILE_TOOLS.includes(tool) ? 'Pencil' : tool,
+    tool:
+      v === 'Tileset' && TILE_TOOLS.includes(tool)
+        ? 'Pencil'
+        : v === 'Tileset' && tool === 'Terrain fill'
+          ? 'Terrain'
+          : tool,
     zoom: 0,
     isolated: null,
     mask: false,
@@ -226,9 +235,12 @@ export function tileCommand(cmd: string): boolean {
     case 'Regenerate starter map':
       edit('Regenerate starter map', regenerate);
       break;
+    case 'Terrain sets':
+      set({ terrainMode: !ui.terrainMode, pop: ui.mode === 'Studio' ? ui.pop : 'tiles' });
+      break;
     default:
-      // Tile tools
-      if (!mapView()) showView('Map');
+      // Tile tools. Terrain marks tiles in Tileset view and paints in Map view.
+      if (!mapView() && cmd !== 'Terrain') showView('Map');
       set({ tool: cmd, pop: null });
   }
   return true;
@@ -249,6 +261,7 @@ function rectBrush(a: number[], b: number[]): Brush {
 export function TilesPanel() {
   const box = useRef<HTMLDivElement>(null),
     start = useRef<number[] | null>(null),
+    marking = useRef(false),
     [hover, setHover] = useState<number | null>(null);
   useLayoutEffect(() => redraw());
   if (!mapOn(doc))
@@ -271,6 +284,14 @@ export function TilesPanel() {
     used = usage(tm),
     r0 = tileOf(b.cells[0]),
     picked = r0 >= 0 ? [refX(r0), refY(r0), b.w, b.h] : null;
+  const marks = terrainShown(),
+    fractionAt = (e: React.PointerEvent) => {
+      const rect = box.current!.getBoundingClientRect();
+      return [
+        ((e.clientX - rect.left) / rect.width) * g.cols,
+        ((e.clientY - rect.top) / rect.height) * g.rows,
+      ];
+    };
   const tileAt = (e: React.PointerEvent) => {
     const rect = box.current!.getBoundingClientRect(),
       x = Math.floor(((e.clientX - rect.left) / rect.width) * g.cols),
@@ -294,6 +315,7 @@ export function TilesPanel() {
           {tm.size} px · {g.count}
         </small>
         <span />
+        <B n="Terrain" tip="Terrain sets" active={terrainShown()} on={() => tileCommand('Terrain sets')} />
         <B n="Settings" tip="Tileset settings" on={() => modal('Tileset')} />
       </div>
       <div className="tilebox">
@@ -303,6 +325,12 @@ export function TilesPanel() {
           style={{ aspectRatio: g.cols * tm.size + ' / ' + g.rows * tm.size }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
+            if (marks && editable()) {
+              const [fx, fy] = fractionAt(e);
+              marking.current = true;
+              markAt(fx, fy, e.button === 2, true);
+              return;
+            }
             const t = tileAt(e);
             if (ui.swapping != null) {
               const from = ui.swapping;
@@ -318,20 +346,32 @@ export function TilesPanel() {
             const t = tileAt(e),
               r = ref(t[0], t[1]);
             if (r !== hover) setHover(r);
+            if (marking.current && e.buttons) {
+              const [fx, fy] = fractionAt(e);
+              markAt(fx, fy, false, false);
+              return;
+            }
             if (start.current && e.buttons) {
               const next = rectBrush(start.current, t);
               if (next.w !== b.w || next.h !== b.h || next.cells[0] !== b.cells[0]) set({ tileBrush: next });
             }
           }}
           onPointerUp={() => {
+            if (marking.current) {
+              marking.current = false;
+              endMarking();
+              return;
+            }
             start.current = null;
             if (TILE_TOOLS.includes(ui.tool) && ui.tool !== 'Tile stamp' && ui.tool !== 'Tile fill')
               set({ tool: 'Tile stamp' });
           }}
           onPointerLeave={() => setHover(null)}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <canvas className="tilesheet" width={doc.w} height={doc.h} />
           <i className="tilegrid" style={{ backgroundSize: 100 / g.cols + '% ' + 100 / g.rows + '%' }} />
+          {marks && chosenSet()[0] && <TerrainMarks set={chosenSet()[0]!} cols={g.cols} rows={g.rows} />}
           {ui.swapping != null && (
             <i className="swapfrom" style={box2(refX(ui.swapping), refY(ui.swapping), 1, 1)} />
           )}
@@ -354,6 +394,7 @@ export function TilesPanel() {
           {b.w * b.h > 1 && ' · stamp ' + b.w + ' × ' + b.h}
         </small>
       </div>
+      {marks && <TerrainSection />}
       <div className="row tilebar">
         <B
           n="Swap"

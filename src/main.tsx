@@ -22,6 +22,7 @@ import {
   take,
   ui,
 } from './session';
+import { TERRAIN_TOOLS, TerrainControls } from './terrainui';
 import { Stage, fit, isolate, linkedPainting, mapView, orienting, redraw, TILE_TOOLS } from './stage';
 import { TilePreview, TilesPanel } from './tiles';
 import { BrushButton, BrushesPanel, BrushPicker } from './brushui';
@@ -137,7 +138,9 @@ function Context() {
       </B>
       <div className="divider" />
       {mapView() && <MapControls />}
-      {TILE_TOOLS.includes(t) ? null : ['Wand', 'Fill', 'Select color'].includes(t) ? (
+      {TERRAIN_TOOLS.includes(t) ? (
+        <TerrainControls />
+      ) : TILE_TOOLS.includes(t) ? null : ['Wand', 'Fill', 'Select color'].includes(t) ? (
         <>
           <Num label="Tolerance" value={ui.tol} max={255} on={(tol) => set({ tol })} />
           <Check label="Contiguous" value={!ui.global} on={(v) => set({ global: !v })} />
@@ -366,7 +369,7 @@ function Touch() {
         <Mode />
         <span />
         {(mapView()
-          ? ['Tile stamp', 'Tile erase', 'Cell select', 'Pencil', 'Eraser']
+          ? ['Tile stamp', 'Tile erase', 'Terrain', 'Cell select', 'Pencil', 'Eraser']
           : ['Pencil', 'Brush', 'Eraser', 'Marquee', 'Move']
         ).map((t) => (
           <B key={t} n={t} active={ui.tool === t} on={() => run(t)} onDoubleClick={() => modal('Tools')} />

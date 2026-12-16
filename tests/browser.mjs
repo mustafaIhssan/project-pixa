@@ -920,6 +920,27 @@ try {
     await btn('Undo');
     await delay(120);
     assert.equal(await paint(), mapBefore, 'placing a turned tile undoes');
+    // Terrain: a Sides set with a template, painted across three cells, picks the middle piece.
+    const footerAt = async (cx, cy, text) => {
+      await p.mouse.move(m.x + cell * 15.5, m.y + cell * 12.5);
+      await p.mouse.move(m.x + cell * (cx + 0.5), m.y + cell * (cy + 0.5));
+      await p.locator('footer').getByText(text, { exact: false }).waitFor();
+    };
+    await btn('Terrain sets');
+    await click('New terrain set');
+    await p.locator('select[title=Match]').selectOption('Sides');
+    await click('New terrain template');
+    await wait('16 of 16 covered');
+    await btn('Terrain (T)');
+    await p.mouse.move(m.x + cell * 14.5, m.y + cell * 8.5);
+    await p.mouse.down();
+    await p.mouse.move(m.x + cell * 16.5, m.y + cell * 8.5, { steps: 6 });
+    await p.mouse.up();
+    // The template went below the two tiles in use, so the left-right piece is tile 2, 3.
+    await footerAt(15, 8, 'tile 2, 3');
+    await btn('Undo');
+    await footerAt(15, 8, 'tile 1, 0');
+    await btn('Terrain sets');
     await btn('Pencil (B)');
     await p.keyboard.press('z');
     await p.getByRole('button', { name: 'Zoom (Z)' }).and(p.locator('.active')).waitFor();

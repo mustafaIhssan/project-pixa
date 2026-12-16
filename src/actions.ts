@@ -69,13 +69,17 @@ export const groups = [
 ];
 // Map view swaps the selection and fill tools for tile tools.
 const mapGroups = [
-  TILE_TOOLS,
+  [...TILE_TOOLS, 'Terrain', 'Terrain fill'],
   ['Pencil', 'Brush', 'Eraser', 'Eyedropper'],
   ['Line', 'Rectangle', 'Ellipse', 'Polygon'],
   ['Hand', 'Zoom', 'Rotate'],
 ];
-export const toolGroups = () => (mapView() ? mapGroups : groups);
-export const tools = groups.flat().concat(['Oval select', 'Polygon select', 'Select color'], TILE_TOOLS);
+// A tileset's Tileset view adds the Terrain tool, which marks tiles there.
+const tilesetGroups = [[...groups[0], 'Terrain'], ...groups.slice(1)];
+export const toolGroups = () => (mapView() ? mapGroups : mapOn(doc) ? tilesetGroups : groups);
+export const tools = groups
+  .flat()
+  .concat(['Oval select', 'Polygon select', 'Select color'], TILE_TOOLS, ['Terrain', 'Terrain fill']);
 const binds = {
   Pencil: 'B',
   Brush: 'Shift+B',
@@ -93,6 +97,8 @@ const binds = {
   Rotate: 'R',
   Line: 'U',
   'Tile stamp': 'S',
+  Terrain: 'T',
+  'Terrain fill': 'Shift+T',
   // In Map view with Tile stamp or Tile fill, these take X, Y and Z from the commands below.
   'Flip tiles horizontally': 'X',
   'Flip tiles vertically': 'Y',

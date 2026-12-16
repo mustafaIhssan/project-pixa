@@ -62,6 +62,8 @@ const paths = {
   'Cell select':
     'M1 1h4v2H3v2H1zm10 0h4v4h-2V3h-2zM1 11h2v2h2v2H1zm12 0h2v4h-4v-2h2zM7 1h2v14H7zM1 7h14v2H1z',
   Map: 'M1 3l4-2 6 2 4-2v12l-4 2-6-2-4 2zm2 1v8l2-1V3zm4-1v8l2 1V4zm4 1v8l2-1V3z',
+  Terrain: 'M1 14l4-7 3 4 3-6 4 9zm4-3l-2 2h3zM11 8l-2 4h4z',
+  'Terrain fill': 'M1 1h14v14H1zm2 2v6l3-3 2 3 3-4 2 3V3zm0 10h10v-1H3z',
 };
 export function I({ n, size = 16 }: { n: string; size?: number }) {
   let key =
