@@ -22,7 +22,7 @@ import {
   take,
   ui,
 } from './session';
-import { Stage, fit, isolate, linkedPainting, mapView, redraw, TILE_TOOLS } from './stage';
+import { Stage, fit, isolate, linkedPainting, mapView, orienting, redraw, TILE_TOOLS } from './stage';
 import { TilePreview, TilesPanel } from './tiles';
 import { BrushButton, BrushesPanel, BrushPicker } from './brushui';
 import { MAX_SCALE } from './brushes';
@@ -192,6 +192,34 @@ function Context() {
     </div>
   );
 }
+/** Flip and turn the tiles about to be placed. */
+function TurnButtons() {
+  return (
+    <>
+      <B
+        n="Flip H"
+        tip={'Flip tiles horizontally (' + shortcuts()['Flip tiles horizontally'] + ')'}
+        on={() => run('Flip tiles horizontally')}
+      />
+      <B
+        n="Flip V"
+        tip={'Flip tiles vertically (' + shortcuts()['Flip tiles vertically'] + ')'}
+        on={() => run('Flip tiles vertically')}
+      />
+      <B
+        n="Turn left"
+        tip={'Turn tiles counter-clockwise (' + shortcuts()['Turn tiles counter-clockwise'] + ')'}
+        on={() => run('Turn tiles counter-clockwise')}
+      />
+      <B
+        n="Turn right"
+        tip={'Turn tiles clockwise (' + shortcuts()['Turn tiles clockwise'] + ')'}
+        on={() => run('Turn tiles clockwise')}
+      />
+      <div className="divider" />
+    </>
+  );
+}
 /** Map view: whether strokes edit the tile everywhere or only the cells they touch. */
 function MapControls() {
   const linked = linkedPainting();
@@ -211,6 +239,7 @@ function MapControls() {
       </B>
       <B n="Grid" tip="Cell grid" active={!!ui.mapGrid} on={() => run('Cell grid')} />
       <div className="divider" />
+      {orienting() && <TurnButtons />}
     </>
   );
 }
@@ -342,6 +371,7 @@ function Touch() {
         ).map((t) => (
           <B key={t} n={t} active={ui.tool === t} on={() => run(t)} onDoubleClick={() => modal('Tools')} />
         ))}
+        {orienting() && <TurnButtons />}
         {mapOn(doc) && (
           <B
             n="Map"

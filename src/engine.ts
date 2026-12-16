@@ -2,7 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { isGroup, PASS, plan, repairGroups, type Node } from './groups.ts';
 import { type Saved, validSaved } from './selection.ts';
 import { repairSymmetry, type Symmetry } from './symmetry.ts';
-import { readOverride, repairTilemap, type Tilemap } from './tilemap.ts';
+import { needsV4, readOverride, repairTilemap, type Tilemap } from './tilemap.ts';
 import {
   clampAt,
   materialize,
@@ -328,7 +328,8 @@ export function counts(layers: Layer[], sel?: Uint8Array) {
 // PIXA version 2: project.json holds layer metadata and animations, and each unique cel
 // is stored once as cels/<id>.rgba (or .idx when indexed) with an optional .mask.
 // Version 3 is version 2 with a tile map; its overrides are tilemap/<cell>.rgba and .set.
-// Projects without a tile map stay version 2, so older builds keep opening them.
+// Projects without a tile map stay version 2, so older builds keep opening them. Version 4
+// is version 3 with flipped or turned cells, which older builds would show as empty.
 export function pack(d: Doc) {
   d = syncFrame(d);
   let palette = d.palette.slice();
@@ -353,7 +354,7 @@ export function pack(d: Doc) {
   }
   const { cels, tilemap, ...rest } = d,
     layers = d.layers.map(({ p, mask, ...meta }) => meta),
-    out: any = { ...rest, palette, layers, format: tilemap ? 3 : 2 };
+    out: any = { ...rest, palette, layers, format: tilemap ? (needsV4(tilemap) ? 4 : 3) : 2 };
   if (tilemap) {
     const { overrides, ...meta } = tilemap;
     out.tilemap = { ...meta, overrides: Object.keys(overrides || {}) };
@@ -422,7 +423,7 @@ export function unpack(bytes: Uint8Array): Doc {
   let d = JSON.parse(strFromU8(files['project.json']));
   if (
     !d ||
-    ![1, 2, 3].includes(d.format) ||
+    ![1, 2, 3, 4].includes(d.format) ||
     !Array.isArray(d.layers) ||
     !d.layers.length ||
     !d.layers.every((l) => l && typeof l === 'object') ||
@@ -436,7 +437,7 @@ export function unpack(bytes: Uint8Array): Doc {
   if (w !== d.w || h !== d.h) throw Error('Invalid sheet');
   normalize(d);
   // A tile map that cannot be read is dropped; overrides that do not fit are skipped.
-  if (d.format === 3) {
+  if (d.format >= 3) {
     const tm = repairTilemap(d.tilemap);
     for (const k of Array.isArray(d.tilemap?.overrides) ? d.tilemap.overrides : [])
       if (tm) readOverride(tm, String(k), files['tilemap/' + k + '.rgba'], files['tilemap/' + k + '.set']);

@@ -1750,6 +1750,15 @@ button.flip svg {
   stroke: #0008;
   stroke-width: 1px;
 }
+.mapmarks .turned {
+  fill: #fff;
+  stroke: #0009;
+  stroke-width: 1px;
+}
+.mapmarks .turned.mirrored {
+  fill: #0006;
+  stroke: #fff;
+}
 .mapmarks .linked {
   stroke: #cfbfffaa;
   stroke-width: 1px;

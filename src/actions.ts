@@ -55,7 +55,7 @@ import {
   ui,
   undo,
 } from './session';
-import { commands, fit, isolate, mapView, nudgeMove, region, TILE_TOOLS, zoom } from './stage';
+import { commands, fit, isolate, mapView, nudgeMove, orienting, region, TILE_TOOLS, zoom } from './stage';
 import { TILE_COMMANDS, tileCommand } from './tiles';
 import { mapOn, tileSheet } from './tilemap';
 import { starter } from './starter';
@@ -93,6 +93,11 @@ const binds = {
   Rotate: 'R',
   Line: 'U',
   'Tile stamp': 'S',
+  // In Map view with Tile stamp or Tile fill, these take X, Y and Z from the commands below.
+  'Flip tiles horizontally': 'X',
+  'Flip tiles vertically': 'Y',
+  'Turn tiles clockwise': 'Z',
+  'Turn tiles counter-clockwise': 'Shift+Z',
   'Switch view': 'Shift+Tab',
   'Toggle symmetry': 'Shift+S',
   'Swap colors': 'X',
@@ -136,6 +141,12 @@ const binds = {
   Timeline: '',
 };
 export const shortcuts = () => ({ ...binds, ...ui.opts.bindings });
+const TURN_COMMANDS = [
+  'Flip tiles horizontally',
+  'Flip tiles vertically',
+  'Turn tiles clockwise',
+  'Turn tiles counter-clockwise',
+];
 // Bindings may list alternatives separated by commas, such as "Delete, Backspace". A comma
 // at the start or after + is the comma key itself, as in "," and "Alt+,".
 export const matches = (binding: string, key: string) =>
@@ -654,15 +665,23 @@ window.addEventListener('keydown', (e) => {
   const mods =
     (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '');
   let key = mods + (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-  const bound = shortcuts();
-  let cmd = Object.keys(bound).find((s) => matches(bound[s], key));
+  const bound = shortcuts(),
+    // Flipping and turning tiles shares keys with other commands and wins only while a
+    // tile tool that places tiles is chosen in Map view.
+    find = (k: string) => {
+      const all = Object.keys(bound).filter((s) => matches(bound[s], k)),
+        tiles = orienting();
+      return (
+        all.find((s) => TURN_COMMANDS.includes(s) === tiles) ?? all.find((s) => !TURN_COMMANDS.includes(s))
+      );
+    };
+  let cmd = find(key);
   // Option on Apple keyboards changes the character, so Alt+, arrives as ≤, and Shift turns
   // [ into {. Use the key's position.
   const plain = /^Key[A-Z]$/.test(e.code)
     ? e.code.slice(3)
     : { Comma: ',', Period: '.', BracketLeft: '[', BracketRight: ']' }[e.code];
-  if (!cmd && (e.altKey || e.shiftKey) && plain)
-    cmd = Object.keys(bound).find((s) => matches(bound[s], mods + plain));
+  if (!cmd && (e.altKey || e.shiftKey) && plain) cmd = find(mods + plain);
   // Enter on a focused button presses that button instead of playing.
   if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, a, [contenteditable]')) return;
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';

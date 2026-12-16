@@ -51,14 +51,20 @@ import {
   mapOn,
   mapSize,
   moveCells,
+  orientOf,
+  ORIENT_NAMES,
   ref,
   refX,
   refY,
+  source,
   stamp,
   strokeOverrides,
+  tileOf,
+  turnBrush,
   usage,
   EMPTY,
   type Brush,
+  type Turn,
 } from './tilemap';
 import { SymmetryGuide } from './symmetryguide';
 import { ramps, shade, shadeSteps, wrap, wrapFlood } from './tools';
@@ -679,6 +685,15 @@ export function tileBrush(): Brush {
   const b = ui.tileBrush as Brush | undefined;
   return b && b.cells.length === b.w * b.h ? b : { w: 1, h: 1, cells: [0] };
 }
+/** Tools whose brush X, Y, Z and Shift+Z flip and turn in Map view. */
+export const ORIENT_TOOLS = ['Tile stamp', 'Tile fill'];
+export const orienting = () => mapView() && ORIENT_TOOLS.includes(ui.tool);
+/** Flips or turns the brush the tile tools place, with each tile in it. */
+export function turnTiles(t: Turn) {
+  set({ tileBrush: turnBrush(tileBrush(), t) });
+  const o = orientOf(ui.tileBrush.cells.find((c: number) => c >= 0) ?? 0);
+  if (ui.tileBrush.w * ui.tileBrush.h === 1) notify(ORIENT_NAMES[o] || 'Upright');
+}
 /** Painting is linked unless switched off; Shift turns it around for one stroke. */
 export const linkedPainting = (shift = false) => !ui.unlinked !== shift;
 const cellAt = (x: number, y: number) => {
@@ -788,8 +803,10 @@ function mapDown(e, a: number, b: number, tool: string) {
           drag.cells[c.i] = r;
           drag.claimed = true;
         }
-        if (!inGrid(work, r)) return -1;
-        return (refY(r) * s + (y % s)) * W + refX(r) * s + (x % s);
+        if (!inGrid(work, tileOf(r))) return -1;
+        // A flipped or turned cell edits its tile where the stroke shows on the map.
+        const [u, v] = source(orientOf(r), s, x % s, y % s);
+        return (refY(r) * s + v) * W + refX(r) * s + u;
       },
     };
     preview(editPixels(work, p));
@@ -888,6 +905,7 @@ function tileInfo(x: number, y: number) {
       ', ' +
       c.cy +
       (r >= 0 ? ' · tile ' + refX(r) + ', ' + refY(r) : ' · empty') +
+      (ORIENT_NAMES[orientOf(r)] ? ' · ' + ORIENT_NAMES[orientOf(r)] : '') +
       (tm.overrides?.[c.i] ? ' · unlinked' : '')
     );
   }
@@ -1270,7 +1288,7 @@ function MapMarks({ z }: { z: number }) {
     b = ui.tool === 'Tile stamp' ? tileBrush() : ui.tool === 'Tile erase' ? emptyBrush(1, 1) : null,
     sel = ui.cellSel as number[] | null,
     same: number[] = [];
-  if (r >= 0) tm.cells.forEach((x, i) => x === r && same.push(i));
+  if (r >= 0) tm.cells.forEach((x, i) => tileOf(x) === tileOf(r) && same.push(i));
   const cellRect = (i: number, cls: string, k: string | number = i) => (
     <rect key={k} className={cls} x={i % cols} y={Math.floor(i / cols)} width={1} height={1} />
   );
@@ -1289,6 +1307,25 @@ function MapMarks({ z }: { z: number }) {
             <line key={'h' + k} className="cellline" x1={0} y1={k - cols + 2} x2={cols} y2={k - cols + 2} />
           ),
         )}
+      {ui.mapGrid &&
+        tm.cells.map((c, i) => {
+          const o = orientOf(c);
+          if (!o) return null;
+          // An arrow toward where the tile's top edge shows, hollow when it is mirrored.
+          const k = [1, 3, 5, 7].find((k) => source(o, 3, k % 3, Math.floor(k / 3)).join() === '1,0')!,
+            dx = (k % 3) - 1,
+            dy = Math.floor(k / 3) - 1,
+            x = (i % cols) + 0.5,
+            y = Math.floor(i / cols) + 0.5,
+            pt = (f: number, side: number) => x + dx * f - dy * side + ' ' + (y + dy * f + dx * side);
+          return (
+            <path
+              key={'t' + i}
+              className={'turned' + ([1, 2, 4, 7].includes(o) ? ' mirrored' : '')}
+              d={'M' + pt(0.4, 0) + 'L' + pt(0.18, 0.16) + 'L' + pt(0.18, -0.16) + 'z'}
+            />
+          );
+        })}
       {Object.keys(tm.overrides || {}).map((k) => {
         const i = +k,
           x = (i % cols) + 1,

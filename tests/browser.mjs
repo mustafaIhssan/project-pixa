@@ -900,6 +900,29 @@ try {
     await btn('Undo');
     await delay(120);
     assert.equal(await paint(), mapBefore, 'map stroke undo');
+    // Z turns the picked tile while placing tiles, and Z still chooses Zoom with other tools.
+    // The starter map was laid out before tile 1, 0 was drawn, so it fills the odd cells.
+    const tap = async (cx, cy, alt = false) => {
+      if (alt) await p.keyboard.down('Alt');
+      await p.mouse.click(m.x + cell * (cx + 0.5), m.y + cell * (cy + 0.5));
+      if (alt) await p.keyboard.up('Alt');
+      await delay(80);
+    };
+    await btn('Tile stamp (S)');
+    await tap(11, 6, true);
+    await p.keyboard.press('z');
+    await wait('turned 90°');
+    await tap(13, 6);
+    assert.notEqual(await paint(), mapBefore, 'a turned tile shows turned');
+    await p.mouse.move(m.x + cell * 15.5, m.y + cell * 9.5);
+    await p.mouse.move(m.x + cell * 13.5, m.y + cell * 6.5);
+    await p.locator('footer').getByText('turned 90°', { exact: false }).waitFor();
+    await btn('Undo');
+    await delay(120);
+    assert.equal(await paint(), mapBefore, 'placing a turned tile undoes');
+    await btn('Pencil (B)');
+    await p.keyboard.press('z');
+    await p.getByRole('button', { name: 'Zoom (Z)' }).and(p.locator('.active')).waitFor();
     await shot('tilemap');
     await p.keyboard.press('Shift+Tab');
     await p.locator('.viewswitch .active').filter({ hasText: 'Tileset' }).waitFor();

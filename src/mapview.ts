@@ -2,7 +2,17 @@
 // a stroke on a tile redraws only the cells showing that tile and a tile tool redraws
 // only the cells it changed. That keeps the map live at stroke speed.
 import { canvas, composite, type Doc } from './engine';
-import { applyOverride, mapSize, refX, refY, renderMap, type Tilemap } from './tilemap';
+import {
+  applyOverride,
+  mapSize,
+  orientOf,
+  orientPixels,
+  refX,
+  refY,
+  renderMap,
+  tileOf,
+  type Tilemap,
+} from './tilemap';
 
 export class MapPainter {
   private tm: Tilemap | null = null;
@@ -12,8 +22,9 @@ export class MapPainter {
   private byTile = new Map<number, number[]>();
   private index(tm: Tilemap) {
     this.byTile.clear();
-    tm.cells.forEach((r, i) => {
-      if (r < 0) return;
+    tm.cells.forEach((c, i) => {
+      if (c < 0) return;
+      const r = tileOf(c);
       const list = this.byTile.get(r);
       if (list) list.push(i);
       else this.byTile.set(r, [i]);
@@ -76,13 +87,14 @@ export class MapPainter {
       if (!(r >= 0) || refX(r) >= gc || refY(r) >= gr) continue;
       const sx = refX(r) * size,
         sy = refY(r) * size,
-        o = tm.overrides?.[i];
-      if (!o) {
+        o = tm.overrides?.[i],
+        turn = orientOf(r);
+      if (!o && !turn) {
         g.drawImage(sheet, sx, sy, size, size, x, y, size, size);
         continue;
       }
       const img = read.getImageData(sx, sy, size, size),
-        px = applyOverride(new Uint32Array(img.data.buffer), o);
+        px = applyOverride(orientPixels(new Uint32Array(img.data.buffer), size, turn), o);
       g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer), size, size), x, y);
     }
   }

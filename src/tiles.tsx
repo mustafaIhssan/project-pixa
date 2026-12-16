@@ -6,7 +6,7 @@ import { edit } from './frames';
 import { current } from './engine';
 import { place } from './placement';
 import { commit, doc, editable, modal, notify, set, ui } from './session';
-import { execute, mapView, redraw, tileBrush, TILE_TOOLS } from './stage';
+import { execute, mapView, ORIENT_TOOLS, redraw, tileBrush, TILE_TOOLS, turnTiles } from './stage';
 import {
   cellsIn,
   clearCells,
@@ -33,8 +33,10 @@ import {
   resizeMap,
   setTileSize,
   swapTiles,
+  tileOf,
   usage,
   type Brush,
+  type Turn,
 } from './tilemap';
 import { B, Check, Float, Num } from './widgets';
 
@@ -46,6 +48,10 @@ export const TILE_COMMANDS = [
   'Tile fill',
   'Tile pick',
   'Cell select',
+  'Flip tiles horizontally',
+  'Flip tiles vertically',
+  'Turn tiles clockwise',
+  'Turn tiles counter-clockwise',
   'Linked painting',
   'Cell grid',
   'Relink cells',
@@ -78,7 +84,7 @@ export function showView(v: 'Tileset' | 'Map') {
 /** The tile chosen in the Tiles panel: the top-left tile of the brush. */
 const chosenTile = () => {
   const r = tileBrush().cells[0];
-  return r >= 0 ? r : null;
+  return r >= 0 ? tileOf(r) : null;
 };
 const cellsLabel = (n: number) => n + (n === 1 ? ' cell' : ' cells');
 
@@ -108,6 +114,18 @@ export function tileCommand(cmd: string): boolean {
       if (!sel) notify('Select cells first with Cell select');
       return !!sel;
     };
+  const turn = {
+    'Flip tiles horizontally': 'h',
+    'Flip tiles vertically': 'v',
+    'Turn tiles clockwise': 'cw',
+    'Turn tiles counter-clockwise': 'ccw',
+  }[cmd] as Turn | undefined;
+  if (turn) {
+    if (!mapView()) showView('Map');
+    if (!ORIENT_TOOLS.includes(ui.tool)) set({ tool: 'Tile stamp' });
+    turnTiles(turn);
+    return true;
+  }
   switch (cmd) {
     case 'Linked painting':
       set({ unlinked: !ui.unlinked });
@@ -251,7 +269,7 @@ export function TilesPanel() {
     g = grid(doc),
     b = tileBrush(),
     used = usage(tm),
-    r0 = b.cells[0],
+    r0 = tileOf(b.cells[0]),
     picked = r0 >= 0 ? [refX(r0), refY(r0), b.w, b.h] : null;
   const tileAt = (e: React.PointerEvent) => {
     const rect = box.current!.getBoundingClientRect(),
