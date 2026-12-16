@@ -1,9 +1,11 @@
 import { createRoot } from 'react-dom/client';
-import { filePicker, groups, menus, run, shortcuts } from './actions';
+import { groups, menus, offered, run, shortcuts } from './actions';
 import { Picker, Swatches } from './colors';
 import { Dialog } from './dialogs';
-import { hex, rgb } from './engine';
 import { Layers } from './layers';
+import { Player, togglePlay } from './player';
+import { place, WindowMemory } from './placement';
+import { References } from './references';
 import {
   bind,
   commit,
@@ -15,13 +17,14 @@ import {
   render,
   save,
   sel,
-  select,
   set,
   start,
   take,
   ui,
 } from './session';
 import { Stage, fit, isolate, redraw } from './stage';
+import { symmetry, SymmetryControls } from './symmetryguide';
+import { Strip, Timeline, timelineShown } from './timeline';
 import './style.css';
 import { B, Check, Float, I, Num } from './widgets';
 function Mode() {
@@ -38,7 +41,7 @@ function Mode() {
 function Dropdown({ items }) {
   return (
     <div className="dropdown">
-      {items.map((t) => (
+      {items.filter(offered).map((t) => (
         <B key={t} on={() => run(t)}>
           {t}
           <span />
@@ -91,94 +94,8 @@ function Header() {
 function Floats() {
   return (
     <>
-      {ui.mini && (
-        <Float title="Preview" close={() => set({ mini: false })}>
-          <div
-            style={{ maxWidth: 330, maxHeight: 330, overflow: 'auto', background: ui.miniBg || '#202026' }}
-          >
-            <div
-              style={{
-                position: 'relative',
-                width: doc.w * (ui.mag || 1) * (ui.tiles ? 3 : 1),
-                height: doc.h * (ui.mag || 1) * (ui.tiles ? 3 : 1),
-                backgroundImage: ui.tiles
-                  ? 'url(' + document.querySelector<HTMLCanvasElement>('.paper canvas')?.toDataURL() + ')'
-                  : '',
-                backgroundSize: doc.w * (ui.mag || 1) + 'px auto',
-                imageRendering: 'pixelated',
-              }}
-            >
-              <canvas
-                id="mini"
-                width={doc.w}
-                height={doc.h}
-                style={{
-                  transform: ui.mirror ? 'scaleX(-1)' : '',
-                  filter: ui.gray ? 'grayscale(1)' : '',
-                  width: doc.w * (ui.mag || 1),
-                }}
-              />
-            </div>
-          </div>
-          <div className="row">
-            <Num min={1} max={16} value={ui.mag || 1} on={(mag) => set({ mag })} />
-            <B n="Mirror" active={ui.mirror} on={() => set({ mirror: !ui.mirror })} />
-            <B n="Grid" tip="Tiling" active={ui.tiles} on={() => set({ tiles: !ui.tiles })} />
-            <B n="Eye" tip="Grayscale" active={ui.gray} on={() => set({ gray: !ui.gray })} />
-            <input
-              type="color"
-              value={ui.miniBg || '#202026'}
-              onChange={(e) => set({ miniBg: e.target.value })}
-            />
-          </div>
-        </Float>
-      )}
-      {ui.references &&
-        ui.refs.map((r, i) => (
-          <Float
-            title="Reference"
-            key={r.url + i}
-            x={100 + i * 25}
-            y={120 + i * 20}
-            close={() => set({ refs: ui.refs.filter((a) => a !== r) })}
-          >
-            <div style={{ maxWidth: 300, maxHeight: 320, overflow: 'auto' }}>
-              <img
-                src={r.url}
-                style={{ width: 200 * r.zoom, cursor: 'crosshair' }}
-                onClick={(e) => {
-                  let b = e.currentTarget.getBoundingClientRect();
-                  let [a, c, d] = r.c
-                    .getContext('2d')
-                    .getImageData(
-                      ((e.clientX - b.x) * r.c.width) / b.width,
-                      ((e.clientY - b.y) * r.c.height) / b.height,
-                      1,
-                      1,
-                    ).data;
-                  set({ fg: hex(rgb(a, c, d)) });
-                }}
-              />
-            </div>
-            <div className="row">
-              <B
-                n="Minus"
-                on={() => {
-                  r.zoom = Math.max(0.25, r.zoom - 0.25);
-                  render();
-                }}
-              />
-              <B
-                n="Plus"
-                on={() => {
-                  r.zoom += 0.25;
-                  render();
-                }}
-              />
-              <B on={() => filePicker('Reference')}>Add reference</B>
-            </div>
-          </Float>
-        ))}
+      {ui.mini && <Player />}
+      <References />
       {ui.radial && (
         <div className="cover" onClick={() => set({ radial: null })}>
           <div
@@ -244,17 +161,13 @@ function Context() {
           ) : (
             <Check label="Pixel perfect" value={ui.perfect} on={(perfect) => set({ perfect })} />
           )}
+          {['Pencil', 'Brush'].includes(t) && (
+            <Check label="Shade" value={ui.shade} on={(shade) => set({ shade })} />
+          )}
         </>
       )}
-      <B
-        n="Mirror"
-        active={ui.axis !== 'Off'}
-        tip="Symmetry and brush settings"
-        on={() => modal('Brush settings')}
-      >
-        Symmetry
-        <I n="Down" size={12} />
-      </B>
+      <div className="divider" />
+      <SymmetryControls />
       <span />
       <B n="Undo" on={() => run('Undo')} />
       <B n="Redo" on={() => run('Redo')} />
@@ -373,6 +286,7 @@ function Touch() {
         </B>
         <B n="More" tip="All commands" on={() => modal('All commands')} />
         <B n="Settings" tip="Brush settings" on={() => modal('Brush settings')} />
+        <B n="Mirror" tip="Symmetry options" active={symmetry().on} on={() => modal('Symmetry options')} />
         <B tip={ui.status} on={() => modal('Devices')}>
           <i className={'signal ' + (ui.online ? 'live' : '')} />
         </B>
@@ -383,8 +297,12 @@ function Touch() {
           <B key={t} n={t} active={ui.tool === t} on={() => run(t)} onDoubleClick={() => modal('Tools')} />
         ))}
         <B n="Layers" on={() => run('Layers')} />
+        {timelineShown() && (
+          <B n={ui.playing ? 'Pause' : 'Play'} tip={ui.playing ? 'Pause' : 'Play'} on={togglePlay} />
+        )}
         <button className="round" style={{ backgroundColor: ui.fg }} onClick={() => run('Used Colors')} />
       </header>
+      <Strip />
       <div className="sliders" style={ui.opts.left ? { right: 10 } : { left: 10 }}>
         <B n={ui.tool} on={() => modal('Tools')} />
         {['size', 'opacity'].map((k) => (
@@ -410,8 +328,7 @@ function Touch() {
       <Swatches quick />
       {ui.pop && (
         <Float
-          x={ui.opts.left ? 25 : innerWidth - 310}
-          y={65}
+          {...place(ui.pop === 'layers' ? 'Layers' : 'Color', ui.opts.left ? 25 : innerWidth - 310, 65)}
           title={ui.pop === 'layers' ? 'Layers' : 'Color'}
           close={() => set({ pop: null })}
         >
@@ -438,7 +355,13 @@ function App() {
     o = ui.opts;
   return (
     <main
-      className={o.theme + ' ' + (o.compact ? 'dense' : '')}
+      className={
+        o.theme +
+        ' ' +
+        (o.compact ? 'dense' : '') +
+        (doc && ui.mode === 'Canvas' && !ui.hide && timelineShown() ? ' stripped' : '') +
+        (doc && studio && timelineShown() ? ' timelined' : '')
+      }
       style={
         {
           '--accent': o.accent,
@@ -465,6 +388,7 @@ function App() {
             <section className="center">
               {studio && <Tabs />}
               <Stage />
+              {studio && <Timeline />}
               {ui.hide && <B n="Fit" cls="restore" tip="Restore panels" on={() => run('Hide panels')} />}
               {ui.conflict && (
                 <B cls="banner" on={() => modal('PNG conflict')}>
@@ -481,18 +405,19 @@ function App() {
                   Live preview · Take control
                 </B>
               )}
-              {(sel || ui.mask || ui.isolated != null) && (
+              {(sel || ui.mask || ui.isolated != null || ui.tiles) && (
                 <div className="selection">
                   {sel && (
                     <>
                       <B on={() => run('Transform')}>Transform</B>
-                      <B on={() => select()}>Deselect</B>
+                      <B on={() => run('Deselect')}>Deselect</B>
                     </>
                   )}
                   {ui.mask && <B on={() => set({ mask: false })}>Exit mask</B>}
                   {ui.isolated != null && (
                     <B on={() => isolate(null)}>Cell {ui.isolated + 1} · Back to sheet</B>
                   )}
+                  {ui.tiles && <B on={() => set({ tiles: false })}>Tiling · edges wrap · Turn off</B>}
                 </div>
               )}
             </section>
@@ -523,8 +448,7 @@ function App() {
                   <Float
                     key={k}
                     title={k}
-                    x={90 + 80 * i}
-                    y={130 + i * 80}
+                    {...place(k, 90 + 80 * i, 130 + i * 80)}
                     close={() => opt({ detached: { ...o.detached, [k]: false } })}
                   >
                     <div className="attached">
@@ -535,6 +459,7 @@ function App() {
             )}
         </>
       )}
+      <WindowMemory />
       {ui.modal && <Dialog key={ui.modal} />}
       {ui.toast && <div className="toast">{ui.toast}</div>}
     </main>

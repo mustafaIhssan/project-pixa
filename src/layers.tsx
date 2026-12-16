@@ -1,5 +1,8 @@
 import React, { useLayoutEffect, useRef } from 'react';
-import { composite, current, layer, pixels, uid, visible } from './engine';
+import { acrossFrames, duplicateLayer } from './animation';
+import { composite, current, Doc, layer, pixels, uid, visible } from './engine';
+import { setStill } from './frames';
+import { BLENDS, GROUP_BLENDS, groupProps, members, PASS, withGroup } from './groups';
 import {
   active,
   api,
@@ -11,6 +14,7 @@ import {
   notify,
   patchLayer,
   redoStack,
+  roomFor,
   sel,
   set,
   snapshot,
@@ -19,16 +23,18 @@ import {
   undo,
   undoStack,
 } from './session';
+import { layerSelection } from './selectdialogs';
 import { B, Check, Choice, I } from './widgets';
+// Duplicates the layer in every frame. With a selection, each frame keeps only the
+// selected pixels.
 export function duplicate() {
-  let l = current(doc);
-  insert({
-    ...l,
-    id: uid(),
-    name: l.name + ' copy',
-    p: sel ? l.p.map((c, i) => (sel[i] ? c : 0)) : l.p.slice(),
-    locked: false,
-  });
+  if (!roomFor()) return;
+  const s = sel;
+  ui.mask = false;
+  commit(
+    'Add layer',
+    duplicateLayer(doc, current(doc).id, {}, s ? (p) => p.map((c, i) => (s[i] ? c : 0)) : undefined),
+  );
 }
 export function remove() {
   const layers = doc.layers.filter((l) => (l.id !== doc.active && !ui.multi?.includes(l.id)) || l.locked);
@@ -50,12 +56,23 @@ export function merge(all = false) {
   if (group.some((l) => l.locked)) return notify('Unlock layers before merging');
   if (!all && group.some((l) => !visible(doc, l))) return notify('Show both layers before merging');
   if (!shown.length) return notify('No visible layers to flatten');
-  let l = layer(all ? 'Flattened' : layers[a].name, 0);
-  l.p = pixels(composite({ ...doc, variant: -1, layers: shown }));
-  if (all) layers = [...group.filter((x) => !shown.includes(x)), l];
-  else layers.splice(a, n, l);
+  const id = uid(),
+    name = all ? 'Flattened' : layers[a].name;
+  // Each frame merges its own cels, so the merged layer gets one cel per frame.
+  const perFrame = (d: Doc): Doc => {
+    let ls = d.layers.slice(),
+      part = ls.slice(a, a + n),
+      seen = all ? part.filter((l) => visible(d, l)) : part,
+      l = { ...layer(name, 0), id };
+    // Flatten bakes group blending. Merge down stays inside the lower layer's group.
+    l.p = pixels(composite({ ...d, variant: -1, layers: seen, groups: all ? d.groups : undefined }));
+    if (!all && ls[a].group) l.group = ls[a].group;
+    if (all) ls = [...part.filter((x) => !seen.includes(x)), l];
+    else ls.splice(a, n, l);
+    return { ...d, layers: ls, active: id };
+  };
   ui.mask = false;
-  commit('Merge layers', { ...doc, layers, active: l.id });
+  commit('Merge layers', acrossFrames(doc, perFrame));
   if (all && shown.length < group.length) notify('Hidden layers were kept');
 }
 function group() {
@@ -68,7 +85,23 @@ function group() {
       ),
     });
 }
-function Thumb({ p }) {
+// Clicking a group header selects all of its layers, nested groups included, so Move,
+// Transform, flips and rotation apply to the whole group in one undo step.
+function selectGroup(g: string) {
+  const ids = members(doc.layers, g).map((l) => l.id);
+  if (!ids.length) return;
+  active(ids.at(-1));
+  set({ multi: ids, group: g });
+}
+// The group whose layers are exactly the current selection, if any. Clicking a single
+// layer clears the multi-selection, which also leaves group editing.
+function chosenGroup() {
+  const g = ui.multi?.length && ui.group,
+    ids = g ? members(doc.layers, g).map((l) => l.id) : [],
+    chosen = new Set([doc.active, ...(ui.multi || [])]);
+  return ids.length && ids.length === chosen.size && ids.every((id) => chosen.has(id)) ? g : '';
+}
+function Thumb({ p, on = undefined }) {
   let ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const c = ref.current;
@@ -76,7 +109,7 @@ function Thumb({ p }) {
     c.height = doc.h;
     c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.buffer), doc.w, doc.h), 0, 0);
   }, [p]);
-  return <canvas className="checker" ref={ref} />;
+  return <canvas className="checker" ref={ref} onClick={on} />;
 }
 function reorder(id, j) {
   let a = doc.layers.slice(),
@@ -88,7 +121,9 @@ function reorder(id, j) {
 export function Layers() {
   let l = current(doc),
     layers = doc.layers.slice().reverse(),
-    groups = new Set();
+    groups = new Set(),
+    chosen = chosenGroup(),
+    props = groupProps(doc.groups, chosen);
   return (
     <div className="layers">
       <div className="head tabs">
@@ -103,44 +138,36 @@ export function Layers() {
       {ui.panel === 'Layers' ? (
         <>
           <div className="row blend">
+            {/* With a group selected, the same controls edit the group instead of a layer. */}
             <Choice
-              items={[
-                'source-over',
-                'multiply',
-                'screen',
-                'overlay',
-                'darken',
-                'lighten',
-                'color-dodge',
-                'color-burn',
-                'hard-light',
-                'soft-light',
-                'difference',
-                'exclusion',
-                'hue',
-                'color',
-                'saturation',
-                'luminosity',
-              ]}
-              value={l.blend}
-              on={(blend) => patchLayer({ blend })}
+              title={chosen ? 'Group blend mode' : undefined}
+              items={chosen ? GROUP_BLENDS : BLENDS}
+              value={chosen ? props.blend : l.blend}
+              on={(blend) =>
+                chosen ? commit('Group blend', withGroup(doc, chosen, { blend })) : patchLayer({ blend })
+              }
             />
             <label>
               Opacity
               <input
-                aria-label="Layer opacity"
+                key={chosen ? 'group' : 'layer'}
+                aria-label={chosen ? 'Group opacity' : 'Layer opacity'}
                 type="number"
                 min="0"
                 max="100"
-                value={l.opacity}
+                value={chosen ? props.opacity : l.opacity}
                 onChange={(e) => {
                   if (e.target.value === '') return;
-                  patchLayer(
-                    { opacity: Math.min(100, Math.max(0, +e.target.value)) },
-                    'Layer opacity',
-                    l.id,
-                    'opacity:' + l.id,
-                  );
+                  const opacity = Math.min(100, Math.max(0, +e.target.value));
+                  if (chosen)
+                    commit(
+                      'Group opacity',
+                      withGroup(doc, chosen, { opacity }),
+                      doc,
+                      sel,
+                      'group-opacity:' + chosen,
+                    );
+                  else patchLayer({ opacity }, 'Layer opacity', l.id, 'opacity:' + l.id);
                 }}
               />
               %
@@ -154,22 +181,36 @@ export function Layers() {
                   {path.map((g, j) => {
                     if (groups.has(g)) return;
                     groups.add(g);
+                    const gp = groupProps(doc.groups, g);
                     return (
-                      <div key={g} className="row group" style={{ paddingLeft: 6 + j * 10 }}>
+                      <div
+                        key={g}
+                        className={'row group' + (g === chosen ? ' selected' : '')}
+                        style={{ paddingLeft: 6 + j * 10 }}
+                        title={'Select group ' + g}
+                        onClick={() => selectGroup(g)}
+                      >
                         <B
                           n="Eye"
+                          tip={'Toggle group ' + g}
                           active={!doc.hidden.includes(g)}
-                          on={() =>
+                          on={(e) => {
+                            e.stopPropagation();
                             commit('Group visibility', {
                               ...doc,
                               hidden: doc.hidden.includes(g)
                                 ? doc.hidden.filter((h) => h !== g)
                                 : [...doc.hidden, g],
-                            })
-                          }
+                            });
+                          }}
                         />
                         <I n="Folder" />
-                        {g}
+                        <span>{g}</span>
+                        {(gp.blend !== PASS || gp.opacity < 100) && (
+                          <small>
+                            {gp.blend === 'source-over' ? 'Normal' : gp.blend} {gp.opacity}%
+                          </small>
+                        )}
                       </div>
                     );
                   })}
@@ -207,7 +248,24 @@ export function Layers() {
                         patchLayer({ visible: !item.visible }, 'Visibility', item.id);
                       }}
                     />
-                    <Thumb p={item.p} />
+                    <Thumb
+                      p={item.p}
+                      on={(e) => {
+                        // Ctrl-click selects the layer's pixels. Shift adds, Alt subtracts, both intersect.
+                        if (!(e.ctrlKey || e.metaKey)) return;
+                        e.stopPropagation();
+                        layerSelection(
+                          item,
+                          e.shiftKey && e.altKey
+                            ? 'Intersect'
+                            : e.shiftKey
+                              ? 'Add'
+                              : e.altKey
+                                ? 'Subtract'
+                                : 'Replace',
+                        );
+                      }}
+                    />
                     {item.mask && (
                       <button
                         className={'mask ' + (ui.mask && l === item ? 'active' : '')}
@@ -224,6 +282,14 @@ export function Layers() {
                       {item.clip ? '↳ ' : ''}
                       {item.name}
                     </span>
+                    {item.assist && (
+                      <span
+                        className={'assist' + (doc.symmetry?.on ? ' on' : '')}
+                        title="Drawing assist: symmetry applies to this layer"
+                      >
+                        <I n="Mirror" size={12} />
+                      </span>
+                    )}
                     {item.locked ? <I n="Lock" size={12} /> : item.fx ? 'fx' : null}
                   </div>
                 </React.Fragment>
@@ -322,6 +388,12 @@ export function LayerProps() {
       </div>
       <Check label="Alpha lock" value={l.alpha} on={(alpha) => patchLayer({ alpha })} />
       <Check label="Clip to base layer" value={l.clip} on={(clip) => patchLayer({ clip })} />
+      <Check
+        label="Drawing assist (symmetry)"
+        value={l.assist}
+        on={(assist) => patchLayer({ assist }, 'Drawing assist')}
+      />
+      <Check label="Same in every frame" value={!!l.still} on={(on) => setStill(l.id, on)} />
       <B
         on={() => {
           ui.mask = !l.mask;

@@ -3,8 +3,11 @@ import { close, menus, run, shortcuts, tools } from './actions';
 import { Palette, Replace, Swap, Values } from './colors';
 import { box, current } from './engine';
 import { LayerProps } from './layers';
+import { SelectDialog } from './selectdialogs';
 import { Conflict, Export, Gallery, Geometry, Linked, Mode, NewProject, Sheet } from './projects';
 import { api, commit, doc, fork, library, load, modal, notify, opt, refresh, sel, set, ui } from './session';
+import { SymmetryOptions } from './symmetryguide';
+import { Offset, Outline } from './tooldialogs';
 import { B, Check, Choice, Num, Range } from './widgets';
 function Devices() {
   let [pair, P] = useState(null),
@@ -254,22 +257,9 @@ function Brushes() {
         value={ui.pressureOpacity}
         on={(pressureOpacity) => set({ pressureOpacity })}
       />
-      <label>
-        Symmetry
-        <Choice value={ui.axis} items={['Off', 'X', 'Y', 'Both']} on={(axis) => set({ axis })} />
-      </label>
-      <div className="row">
-        {['X', 'Y'].map((a, i) => (
-          <Num
-            key={a}
-            label={a + ' axis'}
-            step={0.5}
-            max={i ? doc.h : doc.w}
-            value={(ui['axis' + a] ?? (i ? doc.h : doc.w)) / 2}
-            on={(n) => set({ ['axis' + a]: 2 * n })}
-          />
-        ))}
-      </div>
+      <B n="Mirror" on={() => modal('Symmetry options')}>
+        Symmetry options
+      </B>
       <B
         on={() => {
           if (!sel) return notify('Select the brush area first');
@@ -340,12 +330,25 @@ function Content({ t }) {
     case 'Transform':
     case 'Resize':
       return <Geometry />;
+    case 'Offset…':
+      return <Offset />;
+    case 'Outline…':
+      return <Outline />;
     case 'Layer properties':
       return <LayerProps />;
+    case 'Grow selection':
+    case 'Shrink selection':
+    case 'Border selection':
+    case 'Transform selection':
+    case 'Save selection':
+    case 'Load selection':
+      return <SelectDialog t={t} />;
     case 'Devices':
       return <Devices />;
     case 'Brush settings':
       return <Brushes />;
+    case 'Symmetry options':
+      return <SymmetryOptions />;
     case 'Preferences':
       return <Preferences />;
     case 'Export':

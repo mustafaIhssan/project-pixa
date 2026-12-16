@@ -41,6 +41,18 @@ const paths = {
   Down: 'M3 6h10l-5 5z',
   Palette: 'M4 1h8l3 3v6H9v2l-2 3H4l-3-3V4zm0 3v2h2V4zm4-1v2h2V3zm3 3v2h2V6zm-8 2v2h2V8z',
   Mirror: 'M7 1h2v14H7zM1 8l4-5v10zm14 0-4-5v10z',
+  // Animation
+  Play: 'M4 2v12l10-6z',
+  Pause: 'M3 2h4v12H3zm6 0h4v12H9z',
+  Prev: 'M2 2h2v12H2zm12 0v12L5 8z',
+  Next: 'M12 2h2v12h-2zM2 2v12l9-6z',
+  Link: 'M1 9h1V8h1V7h1V6h4v1H5v1H4v1H3v2h1v1h2v-1h1V9h2v2H8v1H7v1H6v1H3v-1H2v-1H1zm14-2h-1v1h-1v1h-1v1H8V9h3V8h1V7h1V5h-1V4h-2v1H9v2H7V5h1V4h1V3h1V2h3v1h1v1h1zM6 9h1V8h1V7h1V6h1v1h-1v1H8v1H7v1H6z',
+  Unlink:
+    'M1 10h1V9h1V8h2v1H4v1H3v2h1v1h2v-1h1v-1h1v2H7v1H6v1H3v-1H2v-1H1zm14-4h-1v1h-1v1h-2V7h1V6h1V4h-1V3h-2v1H9v1H8V3h1V2h1V1h3v1h1v1h1zM1 3h3v1H1zm2-2h1v2H3zm9 12h3v1h-3zm0 0h1v2h-1z',
+  Onion: 'M1 5h8v10H1zm2 2v6h4V7zM4 3h8v10h-2V5H4zm3-2h8v10h-2V3H7z',
+  Blank: 'M1 3h9v2H3v8h8V9h2v6H1zm11-2h2v2h2v2h-2v2h-2V5h-2V3h2z',
+  Pin: 'M5 1h6v2h-1v4h1v1h1v2H9v5H7v-5H4V8h1V7h1V3H5z',
+  Light: 'M1 3h5v10H1zM2 4v8h3V4zm8-1h5v10h-5zm1 1v8h3V4zM7 3h2v2H7zm0 4h2v2H7zm0 4h2v2H7z',
 };
 export function I({ n, size = 16 }: { n: string; size?: number }) {
   let key =
@@ -136,16 +148,23 @@ export function Range({ value, on, min = 0, max = 100, label = '', step = 1 }: a
     </label>
   );
 }
-export function Float({ title, children, close, x = 80, y = 160 }: any) {
+// Dragging and resizing change the element directly. When a gesture ends, onPlace receives the
+// new position or size together with the measured footprint, so callers can remember it.
+export function Float({ title, children, close, x = 80, y = 160, w, h, onPlace, resizable = false }: any) {
+  const done = (f: HTMLElement, p: any) => onPlace?.({ ...p, fw: f.offsetWidth, fh: f.offsetHeight });
   return (
-    <section className="float" style={{ left: x, top: y }}>
+    <section
+      className={'float' + (resizable ? ' sized' : '') + (w ? ' fixed' : '')}
+      style={{ left: x, top: y, width: w, height: h }}
+    >
       <div
         className="handle"
         onPointerDown={(e) => {
           let f = e.currentTarget.parentElement,
             b = f.getBoundingClientRect(),
             x = e.clientX - b.left,
-            y = e.clientY - b.top;
+            y = e.clientY - b.top,
+            from = f.style.left + f.style.top;
           e.currentTarget.setPointerCapture(e.pointerId);
           e.currentTarget.onpointermove = (m) => {
             if (m.buttons) {
@@ -153,12 +172,39 @@ export function Float({ title, children, close, x = 80, y = 160 }: any) {
               f.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - y)) + 'px';
             }
           };
+          e.currentTarget.onpointerup = () => {
+            if (f.style.left + f.style.top !== from)
+              done(f, { x: parseFloat(f.style.left), y: parseFloat(f.style.top) });
+          };
         }}
       >
         {title}
       </div>
       <B cls="x" n="Close" on={close} />
       {children}
+      {resizable && (
+        <div
+          className="grip"
+          title="Resize"
+          onPointerDown={(e) => {
+            let f = e.currentTarget.parentElement,
+              b = f.getBoundingClientRect(),
+              sx = e.clientX,
+              sy = e.clientY;
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            f.classList.add('fixed');
+            e.currentTarget.onpointermove = (m) => {
+              if (m.buttons) {
+                f.style.width = Math.max(160, Math.min(innerWidth - b.left, b.width + m.clientX - sx)) + 'px';
+                f.style.height =
+                  Math.max(120, Math.min(innerHeight - b.top, b.height + m.clientY - sy)) + 'px';
+              }
+            };
+            e.currentTarget.onpointerup = () => done(f, { w: f.offsetWidth, h: f.offsetHeight });
+          }}
+        />
+      )}
     </section>
   );
 }

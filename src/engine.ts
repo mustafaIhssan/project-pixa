@@ -1,4 +1,17 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { isGroup, PASS, plan, repairGroups, type Node } from './groups.ts';
+import { type Saved, validSaved } from './selection.ts';
+import { repairSymmetry, type Symmetry } from './symmetry.ts';
+import {
+  clampAt,
+  materialize,
+  readAnimations,
+  SAFE_ID,
+  syncFrame,
+  type Animation,
+  type At,
+  type Cel,
+} from './animation.ts';
 export type Layer = {
   id: string;
   name: string;
@@ -14,6 +27,10 @@ export type Layer = {
   label?: string;
   fx?: string;
   fxColor?: string;
+  // Drawing assist: symmetry applies only to layers with it on.
+  assist?: boolean;
+  /** "Same in every frame": one cel throughout each animation. */
+  still?: boolean;
 };
 export type Sheet = {
   cw: number;
@@ -44,6 +61,16 @@ export type Doc = {
   folder: string;
   hidden: string[];
   master?: string;
+  groups?: Record<string, { opacity: number; blend: string }>;
+  selections?: Saved[];
+  // Drawing guide settings. Changing them is not an undo step.
+  symmetry?: Symmetry;
+  /** Rows of frames. See animation.ts; every open document has at least one. */
+  animations?: Animation[];
+  /** Cel pixels by cel id. Frames refer to them per layer. */
+  cels?: Record<string, Cel>;
+  /** The selected animation and frame, which doc.layers show. */
+  at?: At;
 };
 export const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -295,13 +322,17 @@ export function counts(layers: Layer[], sel?: Uint8Array) {
       }
   return Array.from(m, ([v, n]) => ({ c: hex(v), n }));
 }
+// PIXA version 2: project.json holds layer metadata and animations, and each unique cel
+// is stored once as cels/<id>.rgba (or .idx when indexed) with an optional .mask.
 export function pack(d: Doc) {
+  d = syncFrame(d);
   let palette = d.palette.slice();
   const ids = new Map(palette.map((s, i) => [col(s) & 0xffffff, i]));
-  const files: Record<string, Uint8Array> = {};
-  let layers = d.layers.map(({ p, mask, ...meta }, i) => {
-    if (d.indexed) {
-      let indices = p.map((v) => {
+  const files: Record<string, Uint8Array> = {},
+    bytes = (a: Uint32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  const encode = (p: Uint32Array) =>
+    bytes(
+      p.map((v) => {
         if (!(v >>> 24)) return 0;
         let k = v & 0xffffff;
         if (!ids.has(k)) {
@@ -309,13 +340,15 @@ export function pack(d: Doc) {
           palette.push(hex(v));
         }
         return ids.get(k) | (v & 0xff000000);
-      });
-      files[i + '.idx'] = new Uint8Array(indices.buffer);
-    } else files[i + '.rgba'] = new Uint8Array(p.buffer);
-    if (mask) files[i + '.mask'] = new Uint8Array(mask.buffer);
-    return meta;
-  });
-  files['project.json'] = strToU8(JSON.stringify({ ...d, palette, layers, format: 1 }));
+      }),
+    );
+  for (const [id, c] of Object.entries(d.cels)) {
+    files['cels/' + id + (d.indexed ? '.idx' : '.rgba')] = d.indexed ? encode(c.p) : bytes(c.p);
+    if (c.mask) files['cels/' + id + '.mask'] = bytes(c.mask);
+  }
+  const { cels, ...rest } = d,
+    layers = d.layers.map(({ p, mask, ...meta }) => meta);
+  files['project.json'] = strToU8(JSON.stringify({ ...rest, palette, layers, format: 2 }));
   return zipSync(files, { level: 1 });
 }
 const array = (v: any) => (Array.isArray(v) ? v : []),
@@ -331,11 +364,20 @@ function normalize(d: any) {
     .filter((v) => v && typeof v === 'object')
     .map((v) => ({ ...v, name: String(v.name ?? 'Variation'), map: record(v.map) }));
   d.roles = record(d.roles);
+  if (d.symmetry !== undefined) {
+    const s = repairSymmetry(d.symmetry, d.w, d.h);
+    if (s) d.symmetry = s;
+    else delete d.symmetry;
+  }
+  const groups = repairGroups(d.groups);
+  if (groups) d.groups = groups;
+  else delete d.groups;
   if (!Number.isInteger(d.variant) || d.variant < -1 || d.variant >= d.variants.length) d.variant = -1;
   d.indexed = !!d.indexed;
   const ids = new Set();
   for (const l of d.layers) {
-    if (typeof l.id !== 'string' || ids.has(l.id)) {
+    // Layer ids key frame cels, so they are limited to safe characters.
+    if (typeof l.id !== 'string' || !SAFE_ID.test(l.id) || ids.has(l.id)) {
       const fresh = uid();
       if (l.id === d.active && !ids.has(l.id)) d.active = fresh;
       l.id = fresh;
@@ -347,15 +389,18 @@ function normalize(d: any) {
     l.opacity = clamp(l.opacity, 0, 100);
     if (typeof l.visible !== 'boolean') l.visible = true;
     if (l.group != null && typeof l.group !== 'string') delete l.group;
+    if (l.assist != null && typeof l.assist !== 'boolean') delete l.assist;
   }
   if (!d.layers.some((l) => l.id === d.active)) d.active = d.layers.at(-1).id;
 }
+// Uncompressed archive limit. It holds a project within the 512 MB cel budget.
+const ARCHIVE_LIMIT = 576 * 1024 * 1024;
 export function unpack(bytes: Uint8Array): Doc {
   let total = 0;
   const files = unzipSync(bytes, {
     filter: (f) => {
       total += f.originalSize;
-      if (total > 268435456) throw Error('Archive exceeds 256 MB');
+      if (total > ARCHIVE_LIMIT) throw Error('Archive exceeds 576 MB');
       return true;
     },
   });
@@ -363,7 +408,7 @@ export function unpack(bytes: Uint8Array): Doc {
   let d = JSON.parse(strFromU8(files['project.json']));
   if (
     !d ||
-    d.format !== 1 ||
+    (d.format !== 1 && d.format !== 2) ||
     !Array.isArray(d.layers) ||
     !d.layers.length ||
     !d.layers.every((l) => l && typeof l === 'object') ||
@@ -376,18 +421,54 @@ export function unpack(bytes: Uint8Array): Doc {
   const { w, h } = blank('Check', d.sheet);
   if (w !== d.w || h !== d.h) throw Error('Invalid sheet');
   normalize(d);
-  let palette = d.palette.map(col);
-  for (let [i, l] of d.layers.entries()) {
-    if (files[i + '.idx'])
-      l.p = new Uint32Array(files[i + '.idx'].slice().buffer).map((v) =>
-        v >>> 24 ? (palette[v & 0xffffff] & 0xffffff) | (v & 0xff000000) : 0,
-      );
-    else l.p = new Uint32Array(files[i + '.rgba']?.slice().buffer);
-    if (files[i + '.mask']) l.mask = new Uint32Array(files[i + '.mask'].slice().buffer);
-    if (l.p.length !== w * h || (l.mask && l.mask.length !== w * h)) throw Error('Invalid layer');
+  // Saved selections are optional. Entries whose runs do not cover the canvas are dropped.
+  if (d.selections !== undefined) {
+    d.selections = validSaved(d.selections, w * h);
+    if (!d.selections.length) delete d.selections;
   }
+  let palette = d.palette.map(col);
+  const indices = (b: Uint8Array) =>
+    new Uint32Array(b.slice().buffer).map((v) =>
+      v >>> 24 ? (palette[v & 0xffffff] & 0xffffff) | (v & 0xff000000) : 0,
+    );
+  if (d.format === 1) {
+    for (let [i, l] of d.layers.entries()) {
+      if (files[i + '.idx']) l.p = indices(files[i + '.idx']);
+      else l.p = new Uint32Array(files[i + '.rgba']?.slice().buffer);
+      if (files[i + '.mask']) l.mask = new Uint32Array(files[i + '.mask'].slice().buffer);
+      if (l.p.length !== w * h || (l.mask && l.mask.length !== w * h)) throw Error('Invalid layer');
+    }
+    delete d.format;
+    delete d.animations;
+    delete d.cels;
+    delete d.at;
+    return materialize(d);
+  }
+  // Version 2. Cels that are missing or the wrong size become empty cels.
+  const size = w * h * 4,
+    load = (id: string): Cel | null => {
+      const idx = files['cels/' + id + '.idx'],
+        raw = idx || files['cels/' + id + '.rgba'],
+        m = files['cels/' + id + '.mask'];
+      if (!raw || raw.length !== size) return null;
+      const c: Cel = { p: idx ? indices(idx) : new Uint32Array(raw.slice().buffer) };
+      if (m?.length === size) c.mask = new Uint32Array(m.slice().buffer);
+      return c;
+    };
+  for (const l of d.layers) {
+    delete l.p;
+    delete l.mask;
+  }
+  const { animations, cels } = readAnimations(
+    d.animations,
+    d.layers.map((l) => l.id),
+    load,
+  );
+  d.animations = animations;
+  d.cels = cels;
+  d.at = clampAt(d.at, animations);
   delete d.format;
-  return d;
+  return materialize(d);
 }
 export function canvas(w: number, h: number, p?: Uint32Array) {
   let c = document.createElement('canvas');
@@ -452,6 +533,10 @@ function surface(
   surfaces.set(l.id, { p: l.p, mask: l.mask, map, c });
   return c;
 }
+// Groups with their own blend mode or opacity draw into one reusable buffer per nesting depth.
+const isolation: HTMLCanvasElement[] = [];
+// A layer array changed in place outside the active layer (a multi-layer move) needs a fresh surface.
+export const forget = (id: string) => surfaces.delete(id);
 export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) {
   const { w, h } = d,
     t = target.getContext('2d')!,
@@ -465,8 +550,59 @@ export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) 
     t.clip();
   }
   t.clearRect(x, y, r - x, b - y);
+  draw(d, plan(d.layers, d.groups), t, map, [x, y, r, b], 0);
+  if (damage) t.restore();
+  return target;
+}
+/**
+ * composite() for a frame other than the one on the stage, such as timeline thumbnails,
+ * onion skins and the Preview player. The stage's cached layer surfaces are kept.
+ */
+export function compositeApart(d: Doc, target = canvas(d.w, d.h)) {
+  const kept = new Map(surfaces);
+  surfaces.clear();
+  try {
+    return composite(d, target);
+  } finally {
+    surfaces.clear();
+    for (const [k, v] of kept) surfaces.set(k, v);
+  }
+}
+// Clipped layers clip to the nearest base below them within the same group buffer.
+function draw(
+  d: Doc,
+  nodes: Node[],
+  t: CanvasRenderingContext2D,
+  map: Record<string, string>,
+  area: number[],
+  depth: number,
+) {
+  const { w, h } = d,
+    [x, y, r, b] = area,
+    shown = (n: Node): boolean => (isGroup(n) ? n.children.some(shown) : visible(d, n));
   let base: HTMLCanvasElement;
-  for (const l of d.layers) {
+  for (const l of nodes) {
+    if (isGroup(l)) {
+      base = null;
+      if (!shown(l)) continue;
+      let c = isolation[depth];
+      if (!c || c.width !== w || c.height !== h) c = isolation[depth] = canvas(w, h);
+      const g = c.getContext('2d')!;
+      g.save();
+      g.beginPath();
+      g.rect(x, y, r - x, b - y);
+      g.clip();
+      g.clearRect(x, y, r - x, b - y);
+      draw(d, l.children, g, map, area, depth + 1);
+      g.restore();
+      t.save();
+      t.globalAlpha = l.opacity / 100;
+      t.globalCompositeOperation = (l.blend === PASS ? 'source-over' : l.blend) as GlobalCompositeOperation;
+      t.drawImage(c, 0, 0);
+      t.restore();
+      base = c;
+      continue;
+    }
     if (!l.clip) base = null;
     if (!visible(d, l)) continue;
     let c = surface(l, w, h, map, l.id === d.active, [x, y, r, b]);
@@ -502,6 +638,4 @@ export function composite(d: Doc, target = canvas(d.w, d.h), damage?: number[]) 
     t.drawImage(c, 0, 0);
     t.restore();
   }
-  if (damage) t.restore();
-  return target;
 }

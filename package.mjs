@@ -29,6 +29,7 @@ for (const f of [
   'Pixa LAN.cmd',
   'launch.mjs',
   'server.mjs',
+  'cli.mjs',
   'certificates.py',
   'addresses.mjs',
   'Startup.ps1',

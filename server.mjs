@@ -81,6 +81,38 @@ function external(dir, name, writable = false) {
   return file;
 }
 const project = (id) => join('Projects', id + '.pixa');
+// Reference images live in References/<project id> as <reference id>.<type> beside a
+// manifest. Both IDs are validated, so user-supplied names never become paths.
+const REFERENCE_LIMIT = 33554432,
+  refTypes = { png: '89504e47', jpg: 'ffd8ff', gif: '47494638', webp: '52494646' };
+function refType(b) {
+  const head = b.subarray(0, 4).toString('hex');
+  for (const [ext, sig] of Object.entries(refTypes))
+    if (head.startsWith(sig) && (ext !== 'webp' || b.subarray(8, 12).toString() === 'WEBP')) return ext;
+}
+const refImage = (dir, ref) =>
+  idok(ref)
+    ? Object.keys(refTypes)
+        .map((e) => path.join(dir, ref + '.' + e))
+        .find((f) => fs.existsSync(f))
+    : null;
+function refManifest(obj, dir) {
+  const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  const refs = (Array.isArray(obj?.refs) ? obj.refs : [])
+    .filter((r) => r && refImage(dir, r.id))
+    .slice(0, 64)
+    .map((r) => {
+      const out = {
+        id: r.id,
+        zoom: num(r.zoom, 0.25, 32, 1),
+        opacity: num(r.opacity, 5, 100, 100),
+        visible: r.visible !== false,
+      };
+      for (const k of ['x', 'y', 'w', 'h']) if (Number.isFinite(r[k])) out[k] = num(r[k], -1e5, 1e5, 0);
+      return out;
+    });
+  return { format: 1, time: num(obj?.time, 0, 1e15, Date.now()), refs };
+}
 const revision = (file) => (fs.existsSync(file) ? digest(fs.readFileSync(file)) : '');
 function broadcast(msg) {
   for (const ws of sessions.values()) if (ws.readyState === 1) ws.send(JSON.stringify(msg));
@@ -238,6 +270,17 @@ async function handler(req, res) {
       }
       return send(fs.readFileSync(history), 200, 'application/octet-stream');
     }
+    const refDir = join('References', id),
+      refList = path.join(refDir, 'references.json');
+    if (!post && route === '/api/references')
+      return send(
+        fs.existsSync(refList) ? JSON.parse(fs.readFileSync(refList)) : { format: 1, time: 0, refs: [] },
+      );
+    if (!post && route === '/api/reference') {
+      const f = refImage(refDir, q.ref);
+      if (!f) return send('Missing reference', 404);
+      return send(fs.readFileSync(f), 200, 'application/octet-stream');
+    }
     if (post && route === '/api/trash') {
       // Projects move to Trash instead of being deleted, and only while nobody edits them.
       if (owners.has(id)) return send('Close this project on every device first', 423);
@@ -245,6 +288,7 @@ async function handler(req, res) {
       for (const ext of ['.pixa', '.json', '.history'])
         if (fs.existsSync(join('Projects', id + ext)))
           fs.renameSync(join('Projects', id + ext), join('Trash', id + '-' + stamp + ext));
+      if (fs.existsSync(refDir)) fs.renameSync(refDir, join('Trash', id + '-' + stamp + '.references'));
       broadcast({ id, trashed: true });
       return send(true);
     }
@@ -266,6 +310,29 @@ async function handler(req, res) {
       if (!fs.existsSync(file)) return send('Save the project first', 409);
       if (data.length < 4 || data.readUInt16LE() !== 0x4b50) throw Error('Invalid archive');
       write(history, data);
+      return send(true);
+    }
+    if (route === '/api/reference' || route === '/api/references') {
+      if (!fs.existsSync(file)) return send('Save the project first', 409);
+      fs.mkdirSync(refDir, { recursive: true });
+      if (route === '/api/reference') {
+        if (!idok(q.ref)) return send('Invalid reference', 400);
+        if (data.length > REFERENCE_LIMIT) return send('Reference images are limited to 32 MB', 413);
+        const ext = refType(data);
+        if (!ext) return send('Unsupported reference image', 400);
+        for (const e of Object.keys(refTypes))
+          if (e !== ext) fs.rmSync(path.join(refDir, q.ref + '.' + e), { force: true });
+        write(path.join(refDir, q.ref + '.' + ext), data);
+        return send(true);
+      }
+      const list = refManifest(JSON.parse(data), refDir),
+        kept = new Set(list.refs.map((r) => r.id));
+      write(refList, JSON.stringify(list));
+      // Images the manifest no longer lists were removed by the user.
+      for (const n of fs.readdirSync(refDir)) {
+        const m = n.match(/^([a-f0-9]{24})\.(png|jpg|gif|webp)$/);
+        if (m && !kept.has(m[1])) fs.rmSync(path.join(refDir, n), { force: true });
+      }
       return send(true);
     }
     if (route === '/api/project') {

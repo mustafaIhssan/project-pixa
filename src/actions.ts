@@ -1,3 +1,4 @@
+import { at, frameTotal, mapCels, materialize } from './animation';
 import {
   blank,
   box,
@@ -10,7 +11,26 @@ import {
   uid,
   unpack,
 } from './engine';
+import { editLayers } from './groups';
+import {
+  addAnimation,
+  convertAnimationToSheet,
+  convertSheetToAnimation,
+  deleteFrames,
+  goFrame,
+  newFrame,
+  stepAnimation,
+  stepFrame,
+} from './frames';
+import { onionSettings } from './onion';
+import { pausePlayback, togglePlay } from './player';
+import { selectedFrames, setLightTable, setOnion, toggleTimeline } from './timeline';
+import { lightTableSettings } from './lighttable';
 import { duplicate, merge, remove } from './layers';
+import { nudgeSelection, selectionCommand } from './selectdialogs';
+import { resampleSaved } from './selection';
+import { acrossRange } from './rangeedit';
+import { addReference, toggleReferences } from './references';
 import {
   bitmap,
   commit,
@@ -28,14 +48,15 @@ import {
   render,
   save,
   sel,
-  select,
   set,
   target,
   ui,
   undo,
 } from './session';
-import { commands, fit, isolate, region, zoom } from './stage';
+import { commands, fit, isolate, nudgeMove, region, zoom } from './stage';
 import { starter } from './starter';
+import { settleTransform, startTransform } from './transformbox';
+import { toggleSymmetry } from './symmetryguide';
 export const groups = [
   ['Move', 'Marquee', 'Lasso', 'Wand', 'Crop'],
   ['Pencil', 'Brush', 'Eraser', 'Fill', 'Gradient', 'Eyedropper'],
@@ -59,6 +80,7 @@ const binds = {
   Hand: 'H',
   Rotate: 'R',
   Line: 'U',
+  'Toggle symmetry': 'Shift+S',
   'Swap colors': 'X',
   'Default colors': 'D',
   Undo: 'Ctrl+Z',
@@ -82,12 +104,27 @@ const binds = {
   Paste: 'Ctrl+V',
   'Radial menu': 'Q',
   Grid: "Ctrl+'",
+  // Animation. Enter plays only when no transform, dialog or text field takes it.
+  Play: 'Enter',
+  'Previous frame': ',',
+  'Next frame': '.',
+  'First frame': 'Alt+,',
+  'Last frame': 'Alt+.',
+  'Previous animation': 'Alt+ArrowUp',
+  'Next animation': 'Alt+ArrowDown',
+  'New frame': 'Alt+F',
+  'New blank frame': 'Alt+Shift+F',
+  'Delete frame': 'Alt+Delete',
+  'Onion skin': 'O',
+  'Light table': 'Shift+O',
+  Timeline: '',
 };
 export const shortcuts = () => ({ ...binds, ...ui.opts.bindings });
-// Bindings may list alternatives separated by commas, such as "Delete, Backspace".
+// Bindings may list alternatives separated by commas, such as "Delete, Backspace". A comma
+// at the start or after + is the comma key itself, as in "," and "Alt+,".
 export const matches = (binding: string, key: string) =>
   String(binding)
-    .split(',')
+    .split(/(?<!(?:^|\+)\s*),/)
     .some((k) => k.trim() && k.trim().toLowerCase() === key.toLowerCase());
 export const menus = {
   File: [
@@ -114,19 +151,32 @@ export const menus = {
     'Flip horizontal',
     'Flip vertical',
     'Rotate 90°',
+    'Toggle symmetry',
+    'Symmetry options',
     'Shortcuts',
   ],
   Image: [
     'Resize',
+    'Offset…',
     'Crop to selection',
     'Sprite sheet',
+    'Convert sheet to animation',
+    'Convert animation to sheet',
     'Color mode',
     'Palette Studio',
     'Palette swap',
     'Replace colors',
     'Color values',
   ],
-  Layer: ['New layer', 'Duplicate layer', 'Layer properties', 'Merge down', 'Flatten', 'Delete layer'],
+  Layer: [
+    'New layer',
+    'Duplicate layer',
+    'Layer properties',
+    'Outline…',
+    'Merge down',
+    'Flatten',
+    'Delete layer',
+  ],
   Select: [
     'Select all',
     'Deselect',
@@ -137,6 +187,14 @@ export const menus = {
     'Polygon select',
     'Wand',
     'Select color',
+    'Select layer pixels',
+    'Grow selection',
+    'Shrink selection',
+    'Border selection',
+    'Smooth selection',
+    'Transform selection',
+    'Save selection',
+    'Load selection',
   ],
   View: [
     'Fit',
@@ -149,11 +207,29 @@ export const menus = {
     'Rulers',
     'Guides',
     'Preview',
+    'Tiling',
     'Hide panels',
+  ],
+  Animation: [
+    'Play',
+    'Previous frame',
+    'Next frame',
+    'First frame',
+    'Last frame',
+    'Previous animation',
+    'Next animation',
+    'New frame',
+    'New blank frame',
+    'Delete frame',
+    'New animation',
+    'Onion skin',
+    'Light table',
+    'Timeline',
   ],
   Window: [
     'Studio',
     'Canvas',
+    'Timeline',
     'Layers',
     'History',
     'Used Colors',
@@ -166,6 +242,12 @@ export const menus = {
   ],
   Help: ['Quick guide', 'Shortcuts', 'About Pixa'],
 };
+// Commands shown only when they apply.
+export function offered(cmd: string) {
+  if (cmd === 'Convert animation to sheet') return !!doc && frameTotal(doc) > 1;
+  if (cmd === 'Convert sheet to animation') return !doc || frameTotal(doc) === 1;
+  return true;
+}
 export function close() {
   ui.cancelPreview?.();
   set({ modal: '', menu: '', radial: null, hover: null });
@@ -174,33 +256,44 @@ export function close() {
 // values and quarter turns of odd-by-even areas stay on the pixel grid.
 export function transform(sx = 1, sy = 1, angle = 0, dx = 0, dy = 0) {
   if (current(doc).locked) return notify('Layer locked');
-  let v = transformPixels(
-    target(),
-    doc.w,
-    doc.h,
-    sel ? box(sel, doc.w, doc.h) : region(),
-    sel,
-    region(),
-    sx,
-    sy,
-    angle,
-    dx,
-    dy,
-  );
-  commit('Transform', editPixels(doc, v), doc, null);
+  const move = (p: Uint32Array) =>
+    transformPixels(
+      p,
+      doc.w,
+      doc.h,
+      sel ? box(sel, doc.w, doc.h) : region(),
+      sel,
+      region(),
+      sx,
+      sy,
+      angle,
+      dx,
+      dy,
+    );
+  // A selected group or multi-selection transforms together around the same box.
+  const others = ui.mask ? [] : (ui.multi || []).filter((id: string) => id !== doc.active);
+  // With several frames selected, every selected frame turns the same way in one step.
+  const mask = ui.mask && !!current(doc).mask,
+    range = acrossRange(doc, [doc.active, ...others], (c, l) =>
+      l.id !== doc.active || !mask ? { ...c, p: move(c.p) } : c.mask ? { ...c, mask: move(c.mask) } : c,
+    );
+  if (range) return commit('Transform', range, doc, null);
+  commit('Transform', editLayers(editPixels(doc, move(target())), others, move), doc, null);
 }
 export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
   blank('', single(w, h));
   const res = (p: Uint32Array) => resizePixels(p, doc.w, src, w, h);
+  // Every cel of every frame is resized, then the current frame is shown at the new size.
+  const cels = mapCels(doc, (c) => (c.mask ? { p: res(c.p), mask: res(c.mask) } : { p: res(c.p) }));
   commit(
     'Resize',
-    {
-      ...doc,
+    materialize({
+      ...cels,
       w,
       h,
       sheet: single(w, h),
-      layers: doc.layers.map((l) => ({ ...l, p: res(l.p), mask: l.mask && res(l.mask) })),
-    },
+      selections: resampleSaved(doc.selections, doc.w, doc.h, src, w, h),
+    }),
     doc,
     null,
   );
@@ -210,21 +303,20 @@ export function resize(w, h, src = [0, 0, doc.w, doc.h]) {
 }
 export async function read(file: Blob, name: string, as = 'Open') {
   try {
+    if (as === 'Reference') return addReference(file);
     if (/\.pixa$/i.test(name)) {
       let d = unpack(new Uint8Array(await file.arrayBuffer()));
       d.id = uid();
       return openDoc(d);
     }
     if (/\.(psd|aseprite|ase)$/i.test(name)) {
-      const { decode } = await import('./formats');
-      return openDoc(decode(new Uint8Array(await file.arrayBuffer()), name));
-    }
-    let c = await bitmap(file);
-    if (as === 'Reference') {
-      ui.refs.push({ url: c.toDataURL(), c, zoom: 1 });
-      set({ modal: '', references: true });
+      const { decodeFile } = await import('./formats'),
+        { doc: d, notices } = decodeFile(new Uint8Array(await file.arrayBuffer()), name);
+      await openDoc(d);
+      if (notices.length) notify(notices.join(' '));
       return;
     }
+    let c = await bitmap(file);
     if (as === 'Import as layer') {
       imported(c, name);
       modal();
@@ -263,12 +355,14 @@ function copy() {
 export function run(cmd: string) {
   ui.menu = '';
   ui.radial = null;
+  if (settleTransform(cmd)) return render();
   if (tools.includes(cmd)) {
     set({ tool: cmd, points: [], pop: null });
     return;
   }
   if (!doc && !['Gallery', 'Open', 'New project', 'Moonfall study', 'Devices', 'Preferences'].includes(cmd))
     return;
+  if (selectionCommand(cmd)) return render();
   switch (cmd) {
     case 'None':
       break;
@@ -345,6 +439,67 @@ export function run(cmd: string) {
     case 'Rotate 90°':
       transform(1, 1, 90);
       break;
+    case 'Transform':
+      startTransform();
+      break;
+    case 'Convert sheet to animation':
+      if (convertSheetToAnimation()) {
+        const n = doc.animations.length;
+        notify(frameTotal(doc) + ' frames in ' + n + (n === 1 ? ' animation' : ' animations'));
+      }
+      break;
+    case 'Convert animation to sheet':
+      convertAnimationToSheet();
+      break;
+    case 'Play':
+      togglePlay();
+      break;
+    case 'Next frame':
+    case 'Previous frame':
+      pausePlayback();
+      stepFrame(cmd === 'Next frame' ? 1 : -1, true);
+      ui.frames = null;
+      break;
+    case 'First frame':
+    case 'Last frame': {
+      pausePlayback();
+      const { a } = at(doc);
+      goFrame(a, cmd === 'First frame' ? 0 : doc.animations[a].frames.length - 1);
+      ui.frames = null;
+      break;
+    }
+    case 'Previous animation':
+    case 'Next animation':
+      pausePlayback();
+      stepAnimation(cmd === 'Next animation' ? 1 : -1);
+      ui.frames = null;
+      break;
+    case 'New frame':
+    case 'New blank frame':
+      if (newFrame(cmd === 'New blank frame')) ui.frames = null;
+      break;
+    case 'Delete frame':
+      if (deleteFrames(selectedFrames())) ui.frames = null;
+      break;
+    case 'New animation':
+      addAnimation();
+      break;
+    case 'Onion skin': {
+      const o = onionSettings(ui.opts.onion);
+      setOnion({ on: !o.on });
+      if (!o.on && frameTotal(doc) < 2) notify('Onion skin shows other frames · add one with New frame');
+      break;
+    }
+    case 'Light table': {
+      const lt = lightTableSettings(ui.opts.lightTable);
+      setLightTable({ on: !lt.on });
+      if (!lt.on && doc.animations[at(doc).a].frames.length < 2)
+        notify('The light table shows the frames on each side · add one with New frame');
+      break;
+    }
+    case 'Timeline':
+      toggleTimeline();
+      break;
     case 'Crop to selection':
       if (sel) {
         let b = box(sel, doc.w, doc.h);
@@ -365,15 +520,6 @@ export function run(cmd: string) {
       break;
     case 'Delete layer':
       remove();
-      break;
-    case 'Select all':
-      select(new Uint8Array(doc.w * doc.h).fill(1));
-      break;
-    case 'Deselect':
-      select();
-      break;
-    case 'Invert selection':
-      select((sel || new Uint8Array(doc.w * doc.h)).map((v) => 1 - v));
       break;
     case 'Fit':
       fit();
@@ -404,6 +550,9 @@ export function run(cmd: string) {
       break;
     case 'Preview':
       ui.mini = !ui.mini;
+      break;
+    case 'Tiling':
+      ui.tiles = !ui.tiles;
       break;
     case 'Studio':
     case 'Canvas':
@@ -449,8 +598,10 @@ export function run(cmd: string) {
       ui.radial = [innerWidth / 2, innerHeight / 2];
       break;
     case 'References':
-      if (!ui.refs.length) filePicker('Reference');
-      else ui.references = !ui.references;
+      toggleReferences();
+      break;
+    case 'Toggle symmetry':
+      toggleSymmetry();
       break;
     default:
       if (cmd) modal(cmd);
@@ -470,15 +621,24 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  let key =
-    (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') +
-    (e.altKey ? 'Alt+' : '') +
-    (e.shiftKey ? 'Shift+' : '') +
-    (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  const mods =
+    (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '');
+  let key = mods + (e.key.length === 1 ? e.key.toUpperCase() : e.key);
   const bound = shortcuts();
   let cmd = Object.keys(bound).find((s) => matches(bound[s], key));
+  // Option on Apple keyboards changes the character, so Alt+, arrives as ≤. Use the key's position.
+  const plain = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : { Comma: ',', Period: '.' }[e.code];
+  if (!cmd && e.altKey && plain) cmd = Object.keys(bound).find((s) => matches(bound[s], mods + plain));
+  // Enter on a focused button presses that button instead of playing.
+  if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, a, [contenteditable]')) return;
   if (key === 'Ctrl+Alt+Z') cmd = 'Undo';
-  if (ui.isolated != null && e.key.startsWith('Arrow')) {
+  // With a selection tool and a selection, arrows move the outline before navigating cells,
+  // and with the Move tool they move pixels.
+  if (/^(Shift\+)?Arrow/.test(key) && (nudgeSelection(e.key, e.shiftKey) || nudgeMove(e.key, e.shiftKey))) {
+    e.preventDefault();
+    return;
+  }
+  if (ui.isolated != null && e.key.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey) {
     isolate(
       Math.max(
         0,

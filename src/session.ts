@@ -1,3 +1,14 @@
+import {
+  budget,
+  colorsIn,
+  frameTotal,
+  mapCels,
+  materialize,
+  MAX_BYTES,
+  showFrame,
+  syncFrame,
+  WARN_BYTES,
+} from './animation';
 import { assemble, bytesOf, collect, compress, decodeHistory, peekHistory, reconnect, Step } from './history';
 import {
   canvas,
@@ -15,6 +26,7 @@ import {
   unpack,
 } from './engine';
 import { starter } from './starter';
+import { spriteSheet } from './spritesheet';
 
 export const settings = JSON.parse(localStorage.pixaSettings || '{}');
 export const ui: any = {
@@ -31,7 +43,6 @@ export const ui: any = {
   sort: 'Frequency',
   chosen: [],
   tol: 0,
-  axis: 'Off',
   stroke: 'Square',
   spacing: 1,
   smooth: 0,
@@ -109,6 +120,62 @@ export function active(id: string) {
   if (settled) committed = doc;
   set({ mask: false, multi: [] });
 }
+// Set while playback has moved the frame without saving the position yet.
+let movedQuietly = false;
+/**
+ * Shows frame f of animation a. Moving between frames is not an undo step: like choosing
+ * a layer it replaces the document without touching the undo stacks. With persist (the
+ * default) the position is saved with the project; playback passes false and persists
+ * once when it stops. An unfinished preview is dropped.
+ */
+export function goFrame(a: number, f: number, persist = true) {
+  if (!doc) return;
+  const base = committed || doc,
+    next = showFrame(base, a, f);
+  if (next === base && doc === committed && !(persist && movedQuietly)) return;
+  doc = committed = next;
+  if (ui.mask && !current(doc).mask) ui.mask = false;
+  ui.hover = null;
+  ui.previewImage = null;
+  // A viewing device scrubs its last saved copy locally and never saves the position.
+  if (!persist || ui.viewer) {
+    movedQuietly = !ui.viewer && (movedQuietly || next !== base);
+    redraw();
+    render();
+    return;
+  }
+  movedQuietly = false;
+  revision++;
+  ui.dirty = true;
+  ui.status = ui.online ? 'Saving…' : 'Offline draft';
+  scheduleDraft();
+  // The stored history head carries the position, so it is rewritten too.
+  historyChanged();
+  if (ui.online && ui.watchers) send({ id: doc.id, preview: thumb(doc, 600) });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => save(), ui.opts.auto * 1000);
+  render();
+  redraw();
+}
+/**
+ * False, with a message, when unique cel pixels exceed the 512 MB budget, so no frames,
+ * animations or layers are added.
+ */
+export function roomFor(d = doc) {
+  if (budget(d) !== 'full') return true;
+  notify(
+    'Frames use over ' +
+      (MAX_BYTES >> 20) +
+      ' MB · use a smaller canvas, delete frames or link cels that repeat',
+  );
+  return false;
+}
+let warnedBudget = '';
+function warnBudget() {
+  if (warnedBudget === doc.id || budget(doc) === 'ok') return;
+  warnedBudget = doc.id;
+  notify('Frames use over ' + (WARN_BYTES >> 20) + ' MB of memory · consider linking cels that repeat');
+}
 export function target(l = current(doc)) {
   return ui.mask && l.mask ? l.mask : l.p;
 }
@@ -136,9 +203,12 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
     preview(committed);
     return;
   }
+  for (const f of hooks.edit) f();
+  // Edited layer arrays go back into the current frame's cels (see animation.ts).
+  next = syncFrame(next);
   const now = Date.now();
   if (!key || key !== merged.key || now - merged.time > 1500 || !undoStack.length)
-    undoStack.push({ label, d: before, s: sel });
+    undoStack.push({ label, d: syncFrame(before), s: sel });
   merged = { key, time: now };
   redoStack.length = 0;
   while (undoStack.length > Math.max(2, Math.min(150, Math.floor(33554432 / (doc.w * doc.h)))))
@@ -154,9 +224,11 @@ export function commit(label: string, next: Doc, before = doc, selection = sel, 
   ui.previewImage = null;
   ui.multi = (ui.multi || []).filter((id) => doc.layers.some((l) => l.id === id));
   dirty();
+  warnBudget();
 }
 export function undo(redo = false) {
   if (!editable()) return;
+  for (const f of hooks.edit) f();
   const a = redo ? redoStack : undoStack,
     b = redo ? undoStack : redoStack,
     x = a.pop();
@@ -166,7 +238,8 @@ export function undo(redo = false) {
     ui.zoom = 0;
     ui.isolated = null;
   }
-  doc = x.d;
+  // The drawing guide is not part of history, so undo and redo keep the current one.
+  doc = x.d.symmetry === doc.symmetry ? x.d : { ...x.d, symmetry: doc.symmetry };
   sel = x.s;
   ui.mask = false;
   ui.last = (redo ? 'Redo ' : 'Undo ') + x.label;
@@ -188,10 +261,29 @@ export function clearSteps() {
   historyChanged();
   render();
 }
+// Document settings kept outside undo history, such as the drawing guide. They are
+// saved with the project like an edit but add no undo step.
+export function keep(patch: Partial<Doc>) {
+  if (!editable()) return;
+  const settled = doc === committed;
+  doc = { ...doc, ...patch };
+  committed = settled ? doc : { ...committed, ...patch };
+  revision++;
+  ui.dirty = true;
+  ui.status = ui.online ? 'Saving…' : 'Offline draft';
+  scheduleDraft();
+  historyChanged();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => save(), ui.opts.auto * 1000);
+  render();
+  redraw();
+}
 export function patchLayer(p: Partial<Layer>, label = 'Edit layer', id = doc.active, key = '') {
   commit(label, { ...doc, layers: doc.layers.map((l) => (l.id === id ? { ...l, ...p } : l)) }, doc, sel, key);
 }
 export function insert(l = layer('Layer ' + (doc.layers.length + 1), doc.w * doc.h)) {
+  if (!roomFor()) return;
+  // Other frames get an empty cel for the new layer when the commit syncs the frame.
   let layers = doc.layers.slice();
   layers.splice(layers.indexOf(current(doc)) + 1, 0, l);
   ui.mask = false;
@@ -282,13 +374,17 @@ async function syncLibrary(remote: any) {
   localStorage.pixaLibrary = JSON.stringify(ui.library);
   render();
 }
-const db = new Promise<IDBDatabase>((resolve, reject) => {
-  let req = indexedDB.open('Pixa', 2);
+export const db = new Promise<IDBDatabase>((resolve, reject) => {
+  let req = indexedDB.open('Pixa', 3);
   req.onupgradeneeded = () => {
-    for (const name of ['drafts', 'history'])
+    for (const name of ['drafts', 'history', 'references'])
       if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
   };
-  req.onsuccess = () => resolve(req.result);
+  req.onsuccess = () => {
+    // Let a newer version of Pixa in another tab upgrade the database instead of waiting forever.
+    req.result.onversionchange = () => req.result.close();
+    resolve(req.result);
+  };
   req.onerror = () => reject(req.error);
 });
 async function drafts(id?: string, obj?: any) {
@@ -365,6 +461,15 @@ let socket: WebSocket,
   lastBackup = 0,
   saveChain = Promise.resolve(),
   exportChain = Promise.resolve();
+// The private editing session, needed by workspace modules that write to the host.
+export const sessionId = () => session;
+// Workspace modules follow the open document, for example to restore its reference images.
+// Edits and undo first run hooks.edit, which pauses playback.
+export const hooks = {
+  open: [] as ((id: string) => void)[],
+  trash: [] as ((id: string) => void)[],
+  edit: [] as (() => void)[],
+};
 function send(data: any) {
   if (socket?.readyState === 1) socket.send(JSON.stringify(data));
 }
@@ -420,7 +525,8 @@ export function saveHistory() {
         bytes = assemble(meta, await Promise.all(arrays.map(deflate)));
       ui.historyDropped = meta.dropped;
       await storedHistory(d.id, bytes).catch(() => {});
-      if (!ui.online) return;
+      // A project not yet on the host has no version: its first save sends the history.
+      if (!ui.online || !version) return;
       try {
         await api('history?' + new URLSearchParams({ id: d.id, session }), bytes);
       } catch (e) {
@@ -592,7 +698,10 @@ export function publish() {
       let l = ui.link;
       if (doc.id !== d.id || !l || ui.viewer || !ui.online || ui.conflict || ui.blocked) return;
       let q = new URLSearchParams({ ...l, id: d.id, session });
-      let rev = await api('png?' + q, await png(composite(d)));
+      // With more than one frame the linked PNG is the whole sprite sheet.
+      let sheet = frameTotal(d) > 1 && spriteSheet(d, (f) => pixels(composite(f))),
+        image = sheet ? canvas(sheet.w, sheet.h, sheet.pixels) : composite(d);
+      let rev = await api('png?' + q, await png(image));
       l.rev = rev;
       if (l === ui.link) linkTo(l);
     })
@@ -632,6 +741,8 @@ export async function gallery() {
   modal('Gallery');
 }
 export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
+  // Every open document has animations, and its layers show the saved frame.
+  d = materialize(d);
   await saveHistory();
   if (doc && doc.id !== d.id) {
     await flushDraft();
@@ -650,16 +761,13 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
     confirm('Update ' + d.name + ' from linked palette ' + d.master + '?')
   ) {
     let map = retarget(
-      counts(d.layers).map((x) => x.c),
+      colorsIn(d).map((x) => x.c),
       d.palette,
       linked,
       linked.length === d.palette.length,
     );
-    d = {
-      ...d,
-      palette: linked,
-      layers: d.indexed ? d.layers.map((l) => ({ ...l, p: remap(l.p, map) })) : d.layers,
-    };
+    d = { ...d, palette: linked };
+    if (d.indexed) d = mapCels(d, (c) => ({ ...c, p: remap(c.p, map) }));
     dirtyDoc = true;
   }
   committed = doc = d;
@@ -693,6 +801,7 @@ export async function openDoc(d: Doc, rev = '', dirtyDoc = true) {
   if (dirtyDoc) dirty();
   else cache(d, false);
   resetHistory(d);
+  for (const f of hooks.open) f(d.id);
   render();
 }
 export async function load(id: string, time = '', force = false) {
@@ -725,6 +834,7 @@ export async function trash(id: string) {
     await api('trash?id=' + id, '');
     await removeDraft(id).catch(() => {});
     await storedHistory(id, undefined, true).catch(() => {});
+    for (const f of hooks.trash) f(id);
     delete localStorage['link_' + id];
     ui.tabs = ui.tabs.filter((t) => t.id !== id);
     ui.projects = ui.projects?.filter((p) => p.id !== id);

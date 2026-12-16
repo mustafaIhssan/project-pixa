@@ -433,6 +433,9 @@ aside .active {
   background-image: radial-gradient(#ffffff10 0.85px, transparent 1px);
   background-size: 16px 16px;
 }
+.stage:focus {
+  outline: none;
+}
 .checker {
   background-color: #545460;
   background-image: conic-gradient(#42424c 25%, transparent 0 50%, #42424c 0 75%, transparent 0);
@@ -445,6 +448,27 @@ aside .active {
   box-shadow: 0 4px 22px #0006;
   overflow: hidden;
   pointer-events: none;
+}
+.layer .assist {
+  display: flex;
+  color: var(--muted);
+}
+.layer .assist.on {
+  color: var(--accent);
+}
+.symmetry {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+.symmetry svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.symmetry .held .dot {
+  fill: #fff;
 }
 .paper canvas,
 #cursor {
@@ -459,6 +483,46 @@ aside .active {
 #cursor {
   outline: 1px solid white;
   box-shadow: 0 0 0 2px #0009;
+}
+/* Inbetween light table: the midpoint outline over the art and the side panels. */
+.paper svg.midline {
+  position: absolute;
+  overflow: visible;
+  z-index: 2;
+}
+.midline path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 3px;
+  stroke: #0009;
+}
+.midline path + path {
+  stroke-width: 1.5px;
+  stroke: #fff;
+  stroke-dasharray: 4 3;
+}
+.lightsides {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+.lightsides figure {
+  position: absolute;
+  margin: 0;
+}
+.lightsides canvas {
+  display: block;
+  opacity: 0.5;
+  image-rendering: pixelated;
+  outline: 1px dashed #ffffff40;
+}
+.lightsides figcaption {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
 }
 .dock {
   width: var(--dock);
@@ -675,7 +739,8 @@ aside .active {
 .layer:hover {
   background: var(--hover);
 }
-.layer.selected {
+.layer.selected,
+.group.selected {
   background: var(--tint);
   border-left: 3px solid var(--accent) !important;
 }
@@ -693,7 +758,15 @@ aside .active {
 .layer .mask.active {
   outline: 2px solid var(--accent);
 }
-.layer span {
+.group:hover {
+  background: var(--hover);
+}
+.group small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.layer span,
+.group span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -907,6 +980,41 @@ footer code {
   position: absolute;
   right: 6px;
   top: 5px;
+}
+/* Preview and reference windows: a scrolling viewer that fills a window resized with the grip. */
+.viewer {
+  max-width: 330px;
+  max-height: 330px;
+  overflow: auto;
+}
+.float.fixed {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  overflow: hidden;
+}
+.float.fixed .viewer {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+}
+.grip {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 55%,
+    var(--muted) 55% 65%,
+    transparent 65% 75%,
+    var(--muted) 75%
+  );
+  opacity: 0.6;
 }
 .toast,
 .selection,
@@ -1142,4 +1250,457 @@ footer code {
   .dock {
     font-size: 11px;
   }
+}
+.xfbox {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  z-index: 4;
+}
+.xfbox svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.xfbox polygon,
+.xfbox line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 1px #000c);
+}
+.xfbox rect,
+.xfbox circle {
+  fill: #fff;
+  stroke: #1b1b21;
+  stroke-width: 1.5;
+}
+.xfbar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  max-width: 96%;
+  padding: 5px 10px;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  box-shadow: 0 12px 38px #09081266;
+}
+.xfbar label {
+  color: var(--text);
+}
+.xfbar input[type='number'] {
+  height: 26px;
+  width: 58px;
+}
+/* Timeline: a dock panel under the canvas in Studio, a bottom strip in Canvas mode. */
+.timeline {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  outline: none;
+}
+.timeline:focus-visible,
+.tstrip:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.tlresize {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.tlhead {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 6px;
+  gap: 2px;
+  border-bottom: 1px solid var(--stroke);
+}
+.collapsed .tlhead {
+  border-bottom: 0;
+}
+.tlbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.tstrip .tlbar {
+  flex: none;
+}
+.tlhead button {
+  padding: 0 6px;
+  height: 27px;
+  color: var(--muted);
+}
+.tlhead button svg:only-child {
+  width: 15px;
+  height: 15px;
+}
+.tlhead button.active {
+  color: var(--accent);
+}
+.tlbar .divider {
+  height: 16px;
+  margin: 0 4px;
+}
+.tlbar .where {
+  min-width: 40px;
+  padding: 0 4px;
+  text-align: center;
+  color: var(--muted);
+}
+.tlbar .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+}
+.tlbar .budget {
+  padding: 0 6px;
+  color: #f7b86b;
+}
+.tlhead button.rangeedits {
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.tlhead button.rangeedits small {
+  font-size: 11px;
+}
+button.flip svg {
+  transform: rotate(180deg);
+}
+.rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 3px 0 6px;
+}
+.trow {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+}
+.rowname {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 140px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px 0 10px;
+  background: var(--panel);
+  border-right: 1px solid var(--stroke);
+  color: var(--muted);
+  cursor: grab;
+  touch-action: pan-y;
+}
+.rowname span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowname.now {
+  color: var(--text);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.rowname.before {
+  box-shadow: inset 0 2px var(--accent);
+}
+.rowname button {
+  height: 24px;
+  padding: 0 4px;
+  color: var(--muted);
+}
+.rowname button svg:only-child {
+  width: 14px;
+}
+.rowname input {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  background: var(--bg);
+}
+.frames {
+  flex: 1;
+  display: flex;
+  gap: 3px;
+  padding: 2px 8px;
+}
+.cel {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 3px 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: pan-x pan-y;
+}
+.cel img {
+  object-fit: contain;
+  border-radius: 3px;
+  background:
+    conic-gradient(#ffffff12 25%, transparent 0 50%, #ffffff12 0 75%, transparent 0) 0 0 / 8px 8px,
+    var(--bg);
+}
+.cel small {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+.cel:hover {
+  background: var(--hover);
+}
+.cel.picked {
+  background: var(--tint);
+}
+.cel.now {
+  border-color: var(--accent);
+}
+.cel.now small {
+  color: var(--text);
+}
+.cel.before::before,
+.cel.after::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  background: var(--accent);
+}
+.cel.before::before {
+  left: -3px;
+}
+.cel.after::after {
+  right: -3px;
+}
+.chain {
+  display: inline-flex;
+  color: var(--accent);
+}
+.addrow {
+  margin: 4px 8px;
+  height: 26px;
+  color: var(--muted);
+}
+.tlmenu {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  width: 246px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px #0006;
+  cursor: default;
+}
+.tlmenu button {
+  justify-content: start;
+  height: 30px;
+  color: var(--text);
+}
+.tlmenu label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+}
+.tlmenu input:not([type='checkbox'], [type='range']),
+.tlmenu select {
+  height: 26px;
+  padding: 0 6px;
+  background: var(--bg);
+}
+.tlmenu input:not([type='checkbox'], [type='range']) {
+  width: 58px;
+}
+.tlmenu small {
+  padding: 2px 8px;
+}
+.timelined .center > .selection {
+  bottom: auto;
+  top: 46px;
+}
+/* Canvas mode: a slim strip that a swipe up expands. Targets are at least 44 px. */
+.tstrip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-top: 1px solid var(--stroke);
+  outline: none;
+}
+.tstrip.expanded {
+  height: 42vh;
+}
+.tstrip .tlhead {
+  position: relative;
+  height: 72px;
+  padding: 6px 8px 0;
+  touch-action: pan-x;
+}
+.tstrip.expanded .tlhead {
+  height: 56px;
+}
+.tstrip .grab {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 2px;
+  background: var(--stroke);
+}
+.tstrip button {
+  min-width: 44px;
+  height: 44px;
+}
+.tstrip .tlhead .rows {
+  height: 100%;
+  padding: 0;
+  overflow-y: hidden;
+}
+.tstrip .cel {
+  min-width: 46px;
+  min-height: 44px;
+}
+.tstrip .rowname {
+  width: 150px;
+  min-height: 48px;
+}
+.tstrip .rowname button,
+.tstrip .addrow {
+  height: 44px;
+}
+.stripped .quick {
+  bottom: 84px;
+}
+.stripped .toast,
+.stripped .selection {
+  bottom: 92px;
+}
+.stripped .xfbar {
+  bottom: 142px !important;
+}
+.stripped:has(.tstrip.expanded) .quick,
+.stripped:has(.tstrip.expanded) .sliders,
+.stripped:has(.tstrip.expanded) .xfbar {
+  display: none;
+}
+/* The Preview window's player controls and frame strip. */
+.player {
+  flex-wrap: wrap;
+  max-width: 330px;
+  margin-top: 6px;
+  gap: 6px;
+}
+.float.fixed .player {
+  max-width: none;
+}
+.player select {
+  height: 27px;
+  max-width: 112px;
+  padding: 0 6px;
+  background: var(--bg);
+}
+.player input[type='number'] {
+  width: 52px;
+  height: 25px;
+  background: var(--bg);
+}
+.pstrip {
+  display: flex;
+  gap: 4px;
+  max-width: 330px;
+  margin-top: 6px;
+  overflow-x: auto;
+  padding-bottom: 3px;
+}
+.float.fixed .pstrip {
+  max-width: none;
+  flex-shrink: 0;
+}
+.pf {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.pf img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  background: var(--bg);
+  border-radius: 3px;
+}
+.pf input[type='number'] {
+  width: 50px;
+  height: 22px;
+  font-size: 11px;
+  background: var(--bg);
+}
+.pf .ms {
+  width: 100%;
+  font:
+    10px Consolas,
+    monospace;
+  font-style: normal;
+  text-align: center;
+  color: var(--muted);
+  cursor: ew-resize;
+  touch-action: none;
+  border-radius: 3px;
+  background: var(--bar);
+}
+.pf.picked {
+  background: var(--tint);
+}
+.pf.now {
+  border-color: var(--accent);
 }

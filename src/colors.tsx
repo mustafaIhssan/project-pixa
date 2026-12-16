@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  at,
+  celId,
+  celOf,
+  colorsIn,
+  EDIT_SCOPES,
+  framesIn,
+  frameTotal,
+  mapCels,
+  SCOPES,
+  type Scope,
+} from './animation';
+import {
   channels,
   clamp,
   col,
@@ -10,13 +22,16 @@ import {
   hex,
   hsv,
   nearest,
+  pixels,
   remap,
   retarget,
   rgb,
   shift,
   visible,
 } from './engine';
+import { exportFormats, isImage, paletteFromPixels, readPalette, writePalette } from './palettes';
 import {
+  bitmap,
   commit,
   doc,
   download,
@@ -30,6 +45,8 @@ import {
   ui,
   work,
 } from './session';
+import { rangeFrames } from './rangeedit';
+import { selectedFrames } from './timeline';
 import { B, Check, Choice, I, Num, Range } from './widgets';
 export const scopes = ['Document', 'Visible', 'Layer', 'Selected layers', 'Selection'];
 const inScope = (d, l, scope) =>
@@ -40,11 +57,35 @@ const inScope = (d, l, scope) =>
       : scope === 'Selected layers'
         ? [...(ui.multi || []), d.active].includes(l.id)
         : true;
-export function used(d = doc, scope = ui.scope) {
-  return counts(
-    d.layers.filter((l) => inScope(d, l, scope)),
-    scope === 'Selection' ? sel : null,
-  );
+/** Which frames Used Colors counts: This frame, This animation or All frames. */
+export const colorFrames = (): Scope => ui.colorFrames || 'All frames';
+/**
+ * The pixel arrays Used Colors counts: the layers in scope as shown (including a preview
+ * in progress) and, beyond this frame, each other cel in the frame scope once.
+ */
+function sources(d, scope, frames: Scope) {
+  const shown = d.layers.filter((l) => inScope(d, l, scope));
+  if (frames === 'This frame' || !d.animations || frameTotal(d) < 2) return shown;
+  const cur = at(d),
+    here = d.animations[cur.a].frames[cur.f],
+    seen = new Set(shown.map((l) => celId(here, l.id))),
+    out = shown.map((l) => ({ p: l.p }));
+  for (const { a, f } of framesIn(d, frames)) {
+    if (a === cur.a && f === cur.f) continue;
+    const fr = d.animations[a].frames[f];
+    for (const l of shown) {
+      const id = celId(fr, l.id),
+        c = celOf(d, id);
+      if (c && !seen.has(id)) {
+        seen.add(id);
+        out.push({ p: c.p });
+      }
+    }
+  }
+  return out;
+}
+export function used(d = doc, scope = ui.scope, frames = colorFrames()) {
+  return counts(sources(d, scope, frames) as any, scope === 'Selection' ? sel : null);
 }
 function choose(c: string, multi = false) {
   set({
@@ -138,17 +179,17 @@ export function Swatches({ quick = false }) {
     timer = useRef(null);
   useEffect(() => {
     let live = true,
-      layers = doc.layers.filter((l) => inScope(doc, l, ui.scope)),
+      layers = sources(doc, ui.scope, colorFrames()) as any[],
       s = ui.scope === 'Selection' ? sel : null;
     if (doc.w * doc.h * layers.length < 180000) update(counts(layers, s));
     else
-      work({ layers, sel: s }).then((a) => {
+      work({ layers: layers.map((l) => ({ p: l.p })), sel: s }).then((a) => {
         if (live) update(a);
       });
     return () => {
       live = false;
     };
-  }, [doc, sel, ui.scope]);
+  }, [doc, sel, ui.scope, ui.colorFrames]);
   if (quick && list.length === 0) list = doc.palette.map((c) => ({ c, n: 0 }));
   let total = list.reduce((a, x) => a + x.n, 0),
     colors =
@@ -236,6 +277,10 @@ export function Swatches({ quick = false }) {
 export function Replace() {
   const [base] = useState(doc),
     [scope, S] = useState(ui.scope),
+    // Which frames change: All frames, This animation, This frame or Selected frames. With
+    // several frames selected and range editing on, the selection is the default.
+    [picked] = useState(() => rangeFrames()),
+    [frames, F] = useState<Scope>(picked ? 'Selected frames' : 'All frames'),
     [tol, T] = useState(0),
     [h, H] = useState(0),
     [sat, A] = useState(0),
@@ -255,22 +300,20 @@ export function Replace() {
     };
   }, []);
   useEffect(() => {
-    let map = {};
-    for (let { c } of used(base, scope))
+    let map = {},
+      only = scope === 'Selection' ? sel : null,
+      chosen = (l) => !l.locked && inScope(base, l, scope);
+    const list = picked || selectedFrames();
+    for (let { c } of colorsIn(base, (l) => inScope(base, l, scope), frames, only, list))
       if (match(col(c))) map[c] = mode === 'Replace' ? to : hex(shift(col(c), h, sat / 100, v / 100, abs));
-    let layers = base.layers.map((l) =>
-      !l.locked && inScope(base, l, scope)
-        ? { ...l, p: remap(l.p, map, scope === 'Selection' ? sel : null) }
-        : l,
-    );
+    const next = mapCels(base, (c, l) => (chosen(l) ? { ...c, p: remap(c.p, map, only) } : c), frames, list);
     preview({
-      ...base,
-      layers,
+      ...next,
       palette: base.indexed
         ? [...new Set([...base.palette, ...(Object.values(map) as string[])])]
         : base.palette,
     });
-  }, [scope, tol, h, sat, v, abs, mode, to]);
+  }, [scope, frames, tol, h, sat, v, abs, mode, to]);
   return (
     <>
       <div className="row">
@@ -278,6 +321,7 @@ export function Replace() {
           <i key={c} className="chip" style={{ background: c }} />
         ))}
         <Choice value={scope} items={scopes} on={S} />
+        <Choice title="Frames" value={frames} items={EDIT_SCOPES} on={F} />
       </div>
       <Choice value={mode} items={['Replace', 'Hue shift']} on={M} />
       {mode === 'Replace' ? (
@@ -369,7 +413,8 @@ export function Palette() {
     [s, S] = useState(-5),
     [v, V] = useState(14),
     [locked, L] = useState({}),
-    [reduce, R] = useState(16);
+    [reduce, R] = useState(16),
+    [format, Fm] = useState(exportFormats[0]);
   let items = used(),
     ramp = Array.from({ length: n }, (_, i) => {
       let k = i - Math.floor(n / 2);
@@ -382,18 +427,15 @@ export function Palette() {
     if (p.length) {
       let palette = byIndex ? p : [...new Set(p)],
         map = retarget(
-          counts(doc.layers).map((x) => x.c),
+          colorsIn(doc).map((x) => x.c),
           doc.palette,
           palette,
           byIndex && palette.length === doc.palette.length,
         );
+      // Indexed art in every frame follows the palette.
       commit(
         label,
-        {
-          ...doc,
-          palette,
-          layers: doc.indexed ? doc.layers.map((l) => ({ ...l, p: remap(l.p, map) })) : doc.layers,
-        },
+        { ...(doc.indexed ? mapCels(doc, (c) => ({ ...c, p: remap(c.p, map) })) : doc), palette },
         doc,
         sel,
         key,
@@ -412,12 +454,51 @@ export function Palette() {
       return;
     library({ palettes: { ...lib, [name]: { p, roles: doc.roles } } });
   }
+  // Palette files and images go through change(), so importing is one undo step and
+  // indexed art keeps colors that remain and moves the rest to their nearest entry.
+  async function importPalette(f: File) {
+    let r;
+    try {
+      let b = new Uint8Array(await f.arrayBuffer());
+      r = isImage(b) ? paletteFromPixels(pixels(await bitmap(f))) : readPalette(b, f.name);
+    } catch {
+      return notify('Could not read ' + f.name);
+    }
+    if (!r.colors.length) return notify('No colors found in ' + f.name);
+    change(r.colors, false, '', 'Import palette');
+    notify(
+      'Imported ' +
+        new Set(r.colors).size +
+        ' colors from ' +
+        r.format +
+        (r.skipped ? ' · ' + r.skipped + ' ' + r.reason : ''),
+    );
+  }
+  function exportPalette() {
+    try {
+      let { data, ext } = writePalette(doc.palette, format, doc.master || doc.name);
+      download(
+        new Blob([data]),
+        ((doc.master || doc.name).replace(/[^\w -]/g, '_') || 'palette') + '.' + ext,
+      );
+    } catch (e) {
+      notify(e.message);
+    }
+  }
   let sorted = items.sort((a, b) => b.n - a.n).map((x) => x.c),
     p = sorted.slice(0, reduce);
   return (
     <>
       <div className="row">
         <Choice items={scopes} value={ui.scope} on={(scope) => set({ scope })} />
+        {frameTotal(doc) > 1 && (
+          <Choice
+            title="Frames"
+            items={SCOPES}
+            value={colorFrames()}
+            on={(colorFrames) => set({ colorFrames })}
+          />
+        )}
         <Choice
           items={['Frequency', 'Hue', 'Brightness', 'First']}
           value={ui.sort}
@@ -440,16 +521,17 @@ export function Palette() {
         <B on={() => modal('Palette swap')}>Swap</B>
       </div>
       <div className="row">
-        <B on={() => download(new Blob([JSON.stringify(doc.palette)]), 'palette.json')}>Export JSON</B>
+        <Choice title="Palette file format" value={format} items={exportFormats} on={Fm} />
+        <B on={exportPalette}>Export palette</B>
         <label className="file">
           Import palette
           <input
             type="file"
-            onChange={async (e) => {
-              let txt = await e.target.files[0].text(),
-                p = txt.match(/#[0-9a-f]{6}/gi);
-              if (p) change(p.map((v) => v.toUpperCase()));
-              else notify('Expected hex colors');
+            accept=".gpl,.pal,.hex,.ase,.json,.txt,image/*"
+            onChange={(e) => {
+              let f = e.target.files[0];
+              e.target.value = '';
+              if (f) importPalette(f);
             }}
           />
         </label>
@@ -564,11 +646,11 @@ export function Palette() {
       <B
         on={() => {
           if (!p.length) return;
-          let map = Object.fromEntries(sorted.map((c) => [c, hex(nearest(col(c), p.map(col)))]));
+          // Colors of every frame move to the nearest kept color.
+          let map = Object.fromEntries(colorsIn(doc).map(({ c }) => [c, hex(nearest(col(c), p.map(col)))]));
           commit('Reduce colors', {
-            ...doc,
+            ...mapCels(doc, (c, l) => (l.locked ? c : { ...c, p: remap(c.p, map) })),
             palette: p,
-            layers: doc.layers.map((l) => (l.locked ? l : { ...l, p: remap(l.p, map) })),
           });
           modal();
         }}
@@ -587,7 +669,7 @@ export function Swap() {
         doc.variants[doc.variant] || { name: 'Variation ' + (doc.variants.length + 1), map: {} },
     ),
     [roles, R] = useState(doc.roles);
-  const colors = used(base, 'Document').map((v) => v.c),
+  const colors = used(base, 'Document', 'All frames').map((v) => v.c),
     map = variant.map;
   useEffect(() => {
     ui.newVariation = null;
@@ -603,14 +685,14 @@ export function Swap() {
     let variants = base.variants.slice(),
       i = idx < 0 ? variants.length : idx;
     variants[i] = variant;
+    // Baking recolors every frame.
     commit(
       'Palette variation',
       {
-        ...base,
+        ...(bake ? mapCels(base, (c, l) => (l.locked ? c : { ...c, p: remap(c.p, map) })) : base),
         roles,
         variants,
         variant: bake ? -1 : i,
-        layers: bake ? base.layers.map((l) => (l.locked ? l : { ...l, p: remap(l.p, map) })) : base.layers,
         palette: bake ? base.palette.map((c) => map[c] || c) : base.palette,
       },
       base,

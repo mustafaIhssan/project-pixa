@@ -8,13 +8,23 @@ import {
   current,
   erase,
   flood,
+  forget,
   hex,
   line,
   mix,
   nearest,
   pixels,
   rgb,
+  type Doc,
+  type Layer,
 } from './engine';
+import { at, frameTotal, mapFrames, type Cel } from './animation';
+import { frameCanvas, lightTable, onionImage } from './framecache';
+import { lightTableSettings } from './lighttable';
+import { shiftPixels } from './groups';
+import { onionSettings } from './onion';
+import { pausePlayback } from './player';
+import { acrossRange, rangeFrames } from './rangeedit';
 import {
   commit,
   doc,
@@ -30,6 +40,10 @@ import {
   ui,
   undoClick,
 } from './session';
+import { mirror } from './symmetry';
+import { SymmetryGuide } from './symmetryguide';
+import { shade, shadeSteps, wrap, wrapFlood } from './tools';
+import { TransformBox } from './transformbox';
 export let execute: (cmd: string) => void;
 export function commands(fn) {
   execute = fn;
@@ -38,6 +52,7 @@ let clickCandidate: any;
 let stage: HTMLDivElement,
   art: HTMLCanvasElement,
   overlay: HTMLCanvasElement,
+  onion: HTMLCanvasElement,
   drag: any,
   space = false,
   timer,
@@ -50,7 +65,7 @@ export function fit() {
     s = Math.min((stage.clientWidth - 64) / w, (stage.clientHeight - 60) / h);
   set({ ox: 0, oy: 0, angle: 0, zoom: s >= 1 ? Math.floor(s) : Math.max(0.025, s) });
 }
-function coords(x, y) {
+export function coords(x, y) {
   let b = stage.getBoundingClientRect(),
     u = x - b.x - b.width / 2 - ui.ox,
     v = y - b.y - b.height / 2 - ui.oy,
@@ -85,7 +100,30 @@ export function redraw() {
 }
 let last,
   oldArt,
-  shown: any[] = [];
+  shown: any[] = [],
+  ghosts: any[] = [];
+// Onion skins, or the overlaid light table, sit under the artwork in their own canvas and
+// never reach exports. They are composed again only when the document, the settings or the
+// canvas change. The light table takes the canvas while it is on.
+function drawOnion() {
+  if (!onion) return;
+  const raw = ui.opts.onion,
+    light = ui.opts.lightTable,
+    off = ui.playing || !!ui.previewImage,
+    inputs = [onion, doc, raw, light, off, onion.width, onion.height];
+  if (inputs.every((v, i) => v === ghosts[i])) return;
+  const o = onionSettings(raw),
+    lt = lightTableSettings(light),
+    { key, image } = lt.on
+      ? lightTable(doc, off ? { ...lt, on: false } : lt)
+      : onionImage(doc, off ? { ...o, on: false } : o),
+    same = inputs.every((v, i) => (i >= 1 && i <= 4) || v === ghosts[i]) && key === ghosts[7];
+  ghosts = [...inputs, key];
+  if (same) return;
+  const g = onion.getContext('2d')!;
+  g.clearRect(0, 0, onion.width, onion.height);
+  if (image && image.width === onion.width && image.height === onion.height) g.putImageData(image, 0, 0);
+}
 // Selection, color highlight and mask overlays are built as one image and only when
 // their inputs change, instead of one fillRect per pixel on every frame.
 function drawOverlay() {
@@ -126,7 +164,9 @@ function draw() {
   }
   let { w, h } = doc;
   drawOverlay();
-  let mini = document.querySelector<HTMLCanvasElement>('#mini');
+  drawOnion();
+  // The Preview player draws its own frames unless it mirrors the canvas.
+  let mini = document.querySelector<HTMLCanvasElement>('#mini[data-live]');
   if (mini) {
     let ctx = mini.getContext('2d');
     ctx.clearRect(0, 0, w, h);
@@ -157,7 +197,18 @@ function apply(x: number, y: number, pressure: number) {
     L = current(base);
   const size = clamp(Math.round(ui.size * (ui.pressureSize ? pressure : 1)), 1, 256),
     alpha = (ui.opacity / 100) * (ui.pressureOpacity ? pressure : 1);
+  // A pixel and its symmetry copies. Tiling wraps strokes, shapes and brush footprints
+  // within the sheet or isolated cell, before and after mirroring.
+  const spots = (x: number, y: number) => {
+    if (drag.wrap) [x, y] = wrap(x, y, drag.wrap);
+    if (!drag.sym) return [[x, y]];
+    const out = drag.sym(x, y, drag.wrap ? null : [0, 0, w, h]);
+    return drag.wrap ? out.map(([u, v]) => wrap(u, v, drag.wrap)) : out;
+  };
   const paint = (x, y, v = c, opacity = alpha) => {
+    for (const [u, t] of spots(x, y)) put(u, t, v, opacity);
+  };
+  const put = (x, y, v, opacity) => {
     if (!inside(x, y)) return;
     let i = y * w + x,
       old = original[i];
@@ -172,6 +223,11 @@ function apply(x: number, y: number, pressure: number) {
       a[1] = Math.min(y - 2, a[1]);
       a[2] = Math.max(x + 3, a[2]);
       a[3] = Math.max(y + 3, a[3]);
+    }
+    // Shading ink steps the original color along its ramp, so each pixel moves once a stroke.
+    if (drag.ramp) {
+      if (opacity > 0) p[i] = shade(old, drag.ramp);
+      return;
     }
     if (tool === 'Eraser') {
       if (!L.alpha) p[i] = erase(old, opacity);
@@ -207,14 +263,7 @@ function apply(x: number, y: number, pressure: number) {
         paint(u, v, c, alpha * (ui.stroke === 'Soft' ? 1 - r : 1));
       }
   }
-  function stamp(x, y) {
-    brush(x, y);
-    const u = (ui.axisX ?? w) * 1 - x - 1,
-      v = (ui.axisY ?? h) * 1 - y - 1;
-    if (['X', 'Both'].includes(ui.axis)) brush(u, y);
-    if (['Y', 'Both'].includes(ui.axis)) brush(x, v);
-    if (ui.axis === 'Both') brush(u, v);
-  }
+  const stamp = brush;
   let left = Math.min(a, x),
     top = Math.min(b, y),
     rw = Math.abs(x - a),
@@ -261,9 +310,13 @@ function apply(x: number, y: number, pressure: number) {
         Math.abs(q[0] - z[0]) + Math.abs(q[1] - z[1]) === 1 &&
         Math.abs(z[0] - u) + Math.abs(z[1] - v) === 1
       ) {
-        let i = z[1] * w + z[0];
-        p[i] = original[i];
-        drag.cover[i] = 0;
+        // The corner pixel goes back to its original color in every symmetry copy.
+        for (const [zx, zy] of spots(z[0], z[1])) {
+          if (!inside(zx, zy)) continue;
+          const i = zy * w + zx;
+          p[i] = original[i];
+          drag.cover[i] = 0;
+        }
         path.pop();
       }
       stamp(u, v);
@@ -276,14 +329,22 @@ function apply(x: number, y: number, pressure: number) {
     p.set(original);
     drag.cover.fill(0);
     if (tool === 'Fill' || tool === 'Wand' || tool === 'Select color') {
-      let m = flood(
-        original,
-        w,
-        b * w + a,
-        ui.tol,
-        ui.global || tool === 'Select color',
-        tool === 'Fill' ? sel : null,
-      );
+      const fill = (a: number, b: number) =>
+        tool === 'Fill' && drag.wrap && !ui.global
+          ? wrapFlood(original, w, drag.wrap, b * w + a, ui.tol, sel)
+          : flood(
+              original,
+              w,
+              b * w + a,
+              ui.tol,
+              ui.global || tool === 'Select color',
+              tool === 'Fill' ? sel : null,
+            );
+      // With symmetry, a fill starts from the start point and each of its mirrored copies.
+      let m = fill(a, b);
+      if (tool === 'Fill' && drag.sym)
+        for (const [u, t] of spots(a, b).slice(1))
+          if (inside(u, t) && !m[t * w + u]) fill(u, t).forEach((v, i) => v && (m[i] = 1));
       m.forEach((v, i) => {
         if (v && !inside(i % w, (i / w) | 0)) m[i] = 0;
       });
@@ -292,26 +353,20 @@ function apply(x: number, y: number, pressure: number) {
         return;
       }
       m.forEach((v, i) => {
-        if (v) paint(i % w, (i / w) | 0);
+        if (v) put(i % w, (i / w) | 0, c, alpha);
       });
     }
     if (tool === 'Move') {
       let dx = x - a,
         dy = y - b,
-        m = drag.selection;
-      original.forEach((v, i) => {
-        if ((!m || m[i]) && inside(i % w, (i / w) | 0)) p[i] = 0;
-      });
-      let next = m && new Uint8Array(m.length);
-      original.forEach((v, i) => {
-        let u = i % w,
-          t = (i / w) | 0,
-          j = i + dx + dy * w;
-        if ((!m || m[i]) && inside(u, t) && inside(u + dx, t + dy)) {
-          if (v) p[j] = v;
-          if (next) next[j] = 1;
-        }
-      });
+        m = drag.selection,
+        next = shiftPixels(p, original, w, dx, dy, m, inside);
+      // The other layers of a selected group or multi-selection move along.
+      for (const e of drag.extra) {
+        e.p.set(e.original);
+        shiftPixels(e.p, e.original, w, dx, dy, m, inside);
+        forget(e.id);
+      }
       if (next) select(next);
     }
     if (tool === 'Gradient') {
@@ -367,7 +422,50 @@ function apply(x: number, y: number, pressure: number) {
   drag.prev = [x, y];
   redraw();
 }
+/**
+ * Moves the active layer (its mask while editing one) and any other selected layers by
+ * dx, dy in every selected frame, inside the sheet or isolated cell. m limits the move to
+ * selected pixels. Null when edits apply to the current frame only.
+ */
+function moveAcross(base: Doc, dx: number, dy: number, m: Uint8Array | null, frames?: number[]) {
+  if (!dx && !dy) return null;
+  const w = base.w,
+    mask = ui.mask && !!current(base).mask,
+    ids = [base.active, ...(mask ? [] : (ui.multi || []).filter((id: string) => id !== base.active))],
+    shift = (p: Uint32Array) => {
+      const out = p.slice();
+      shiftPixels(out, p, w, dx, dy, m, inside);
+      return out;
+    },
+    fn = (c: Cel, l: Layer): Cel =>
+      l.id !== base.active || !mask ? { ...c, p: shift(c.p) } : c.mask ? { ...c, mask: shift(c.mask) } : c;
+  return frames ? mapFrames(base, at(base).a, frames, ids, fn) : acrossRange(base, ids, fn);
+}
+/**
+ * Arrow keys with the Move tool move the layer's pixels, or the selected ones with the
+ * selection, by 1 pixel or 10 with Shift. Consecutive nudges are one undo step. With
+ * several frames selected every selected frame moves. False when the key is not a nudge.
+ */
+export function nudgeMove(key: string, big: boolean) {
+  if (ui.tool !== 'Move' || drag || ui.xf || !doc) return false;
+  const n = big ? 10 : 1,
+    [dx, dy] = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] }[key] || [0, 0];
+  if (!dx && !dy) return false;
+  if (!editable()) return true;
+  if (current(doc).locked) {
+    notify('Layer locked');
+    return true;
+  }
+  pausePlayback();
+  const { w, h } = doc,
+    next = moveAcross(doc, dx, dy, sel, rangeFrames() || [at(doc).f])!,
+    // The outline moves with the pixels, keeping only the part still inside.
+    moved = sel && shiftPixels(new Uint32Array(w * h), new Uint32Array(w * h), w, dx, dy, sel, inside);
+  commit('Move', next, doc, moved?.some(Boolean) ? moved : null, 'nudge-move');
+  return true;
+}
 function cancel() {
+  ui.xf?.abort();
   if (drag?.base) {
     preview(drag.base);
     select(drag.selection);
@@ -384,6 +482,16 @@ function pinch() {
     r: Math.atan2(b[1] - a[1], b[0] - a[0]),
   };
 }
+// A quick two-finger horizontal swipe in Canvas mode, without pinching, steps frames.
+function swiped(g) {
+  if (ui.mode !== 'Canvas' || g.n !== 2 || !g.end || Date.now() - g.time > 600) return false;
+  if (!doc.animations || doc.animations[at(doc).a].frames.length < 2 || frameTotal(doc) < 2) return false;
+  const dx = g.end.x - g.start.x,
+    dy = g.end.y - g.start.y;
+  return (
+    Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) * 0.5 && Math.abs(g.end.d / (g.start.d || 1) - 1) < 0.2
+  );
+}
 function down(e) {
   if (e.button === 2 && ui.opts.rightMenu) return set({ radial: [e.clientX, e.clientY] });
   if (e.pointerType === 'touch' && drag?.pen) return;
@@ -393,14 +501,22 @@ function down(e) {
     fingers.clear();
   }
   stage.setPointerCapture(e.pointerId);
+  // The canvas takes keyboard focus, so Enter plays instead of pressing the last button used.
+  if (document.activeElement !== stage) stage.focus({ preventScroll: true });
   if (e.pointerType === 'touch') {
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (fingers.size >= 2) {
       cancel();
-      gesture = { ...pinch(), n: fingers.size, time: Date.now(), z: ui.zoom, angle: ui.angle };
+      const p = pinch();
+      gesture = { ...p, n: fingers.size, time: Date.now(), z: ui.zoom, angle: ui.angle };
+      // The start, for telling a quick two-finger swipe (frame stepping) from panning.
+      gesture.start = { x: p.x, y: p.y, d: p.d, ox: ui.ox, oy: ui.oy };
       return;
     }
   }
+  // The transform box takes presses, except those that pan the view.
+  if (ui.xf && !space && e.button !== 1 && !(ui.opts.pencilOnly && e.pointerType === 'touch'))
+    return ui.xf.down(e, coords(e.clientX, e.clientY));
   let [a, b] = coords(e.clientX, e.clientY).map(Math.floor),
     tool =
       space || e.button === 1 || (ui.opts.pencilOnly && e.pointerType === 'touch')
@@ -409,6 +525,8 @@ function down(e) {
           ? 'Eyedropper'
           : ui.tool;
   if (tool === 'Zoom') return zoom(ui.zoom * (e.button === 2 ? 0.5 : 2), e.clientX, e.clientY);
+  // Pressing to draw or select pauses playback on the frame shown.
+  if (tool !== 'Hand' && tool !== 'Rotate') pausePlayback();
   if (e.pointerType === 'touch')
     timer = setTimeout(() => {
       cancel();
@@ -465,9 +583,33 @@ function down(e) {
     path: tool === 'Polygon select' ? ui.points.slice() : [],
     palette: doc.palette.map(col),
     cover: new Float32Array(p.length),
+    wrap: ui.tiles ? region() : null,
+    // Shading ink: left button or pen goes one step lighter, right button one step darker.
+    ramp:
+      ui.shade && ['Pencil', 'Brush'].includes(tool) && !(ui.mask && current(doc).mask)
+        ? shadeSteps(doc.palette, e.button === 2 ? -1 : 1)
+        : null,
+    // Symmetry copies, for layers with drawing assist on.
+    sym:
+      doc.symmetry?.on &&
+      current(doc).assist &&
+      ['Pencil', 'Brush', 'Eraser', 'Line', 'Rectangle', 'Ellipse', 'Polygon', 'Fill'].includes(tool)
+        ? mirror(doc.symmetry, region())
+        : null,
   };
   if (tool !== 'Polygon select') ui.points = [];
-  preview(editPixels(doc, p));
+  drag.extra =
+    tool === 'Move' && !ui.mask
+      ? doc.layers
+          .filter((l) => l.id !== doc.active && !l.locked && ui.multi?.includes(l.id))
+          .map((l) => ({ id: l.id, original: l.p, p: l.p.slice() }))
+      : [];
+  const moving = new Map<string, Uint32Array>(drag.extra.map((e) => [e.id, e.p])),
+    next = editPixels(doc, p);
+  preview({
+    ...next,
+    layers: next.layers.map((l) => (moving.has(l.id) ? { ...l, p: moving.get(l.id) } : l)),
+  });
   apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
 }
 function move(e) {
@@ -498,6 +640,7 @@ function move(e) {
   }
   if (gesture && fingers.size >= 2) {
     let p = pinch();
+    gesture.end = p;
     if (Math.abs(p.d - gesture.d) > 5 || Math.hypot(p.x - gesture.x, p.y - gesture.y) > 5)
       gesture.moved = true;
     if (gesture.moved) {
@@ -510,6 +653,7 @@ function move(e) {
     }
     return;
   }
+  if (ui.xf?.move(e, coords(e.clientX, e.clientY))) return;
   if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
   if (drag.tool === 'Hand' || drag.tool === 'Rotate') {
     let dx = e.clientX - drag.x;
@@ -535,14 +679,26 @@ function up(e) {
   if (gesture) {
     if (!fingers.size) {
       if (!gesture.moved && Date.now() - gesture.time < 450) execute(ui.opts.gestures[gesture.n]);
+      else if (swiped(gesture)) {
+        // Undo the pan of the swipe itself, then step: swiping left shows the next frame.
+        Object.assign(ui, {
+          ox: gesture.start.ox,
+          oy: gesture.start.oy,
+          zoom: gesture.z,
+          angle: gesture.angle,
+        });
+        execute(gesture.end.x < gesture.start.x ? 'Next frame' : 'Previous frame');
+      }
       gesture = null;
       if (Math.abs(ui.angle % 360) < 4) ui.angle = 0;
       render();
     }
     return;
   }
+  if (ui.xf?.up(e)) return;
   if (!drag || (drag.pen && e.pointerType !== 'pen')) return;
-  let { tool, base, start, prev } = drag;
+  const g = drag;
+  let { tool, base, start, prev, ramp } = g;
   last = null;
   drag = null;
   if (!base) return;
@@ -551,7 +707,11 @@ function up(e) {
     if (tool === 'Crop' && sel) execute('Crop to selection');
     return;
   }
-  commit(tool, doc, base);
+  // With several frames selected, Move moves the same pixels in each of them. Strokes and
+  // every other tool change the current frame only.
+  const range =
+    tool === 'Move' ? moveAcross(base, prev[0] - start[0], prev[1] - start[1], g.selection) : null;
+  commit(ramp ? 'Shade' : tool, range || doc, base);
   if (start[0] === prev[0] && start[1] === prev[1])
     clickCandidate = { x: start[0], y: start[1], time: Date.now(), after: doc };
 }
@@ -571,6 +731,54 @@ window.addEventListener('blur', () => {
   gesture = null;
   fingers.clear();
 });
+/**
+ * Side by side light table: the neighbors as small panels left and right of the canvas, at
+ * half opacity, at the canvas zoom when there is room and smaller otherwise. They turn and
+ * pan with the canvas and are never artwork.
+ */
+function LightSides({ view, region: [l, t, w, h], z }: { view: any; region: number[]; z: number }) {
+  const gap = 14,
+    room = ((stage?.clientWidth || innerWidth) - w * z) / 2 - gap * 2,
+    k = Math.max(z / 4, Math.min(z, room / w)),
+    pw = w * k,
+    ph = h * k,
+    { a } = at(doc);
+  const panel = (f: number | null, side: -1 | 1) =>
+    f != null && (
+      <figure
+        key={side}
+        style={{ left: side < 0 ? -pw - gap : w * z + gap, top: (h * z - ph) / 2, width: pw }}
+      >
+        <canvas
+          width={w}
+          height={h}
+          style={{ width: pw, height: ph }}
+          ref={(c) => {
+            const src = c && frameCanvas(doc, a, f);
+            if (!c || !src) return;
+            const g = c.getContext('2d')!;
+            g.clearRect(0, 0, w, h);
+            g.drawImage(src, l, t, w, h, 0, 0, w, h);
+          }}
+        />
+        <figcaption>{(side < 0 ? 'Before · ' : 'After · ') + 'frame ' + (f + 1)}</figcaption>
+      </figure>
+    );
+  return (
+    <div
+      className="lightsides"
+      style={{
+        width: w * z,
+        height: h * z,
+        transform:
+          'translate(-50%,-50%) translate(' + ui.ox + 'px,' + ui.oy + 'px) rotate(' + ui.angle + 'deg)',
+      }}
+    >
+      {panel(view.prev, -1)}
+      {panel(view.next, 1)}
+    </div>
+  );
+}
 export function Stage() {
   useLayoutEffect(() => {
     if (!ui.zoom) fit();
@@ -600,13 +808,18 @@ export function Stage() {
     z = ui.zoom,
     s = doc.sheet,
     N = s.rows * s.cols,
-    style = { width: doc.w * z, height: doc.h * z, left: -l * z, top: -t * z };
+    style = { width: doc.w * z, height: doc.h * z, left: -l * z, top: -t * z },
+    // The inbetween light table, hidden while playing or previewing.
+    lt = lightTableSettings(ui.opts.lightTable),
+    light =
+      lt.on && !ui.playing && !ui.previewImage ? lightTable(doc, lt) : lightTable(doc, { ...lt, on: false });
   return (
     <div
       ref={(e) => {
         stage = e;
       }}
       className="stage"
+      tabIndex={-1}
       style={{ backgroundColor: ui.opts.surface, cursor: ui.tool === 'Hand' ? 'grab' : 'crosshair' }}
       onPointerDown={down}
       onPointerMove={move}
@@ -665,6 +878,26 @@ export function Stage() {
           height={doc.h}
           style={style}
         />
+        <canvas
+          ref={(e) => {
+            onion = e;
+          }}
+          className="onion"
+          width={doc.w}
+          height={doc.h}
+          style={{ ...style, zIndex: -1, visibility: ui.previewImage ? 'hidden' : 'visible' }}
+        />
+        {light.outline && (
+          <svg
+            className="midline"
+            viewBox={'0 0 ' + doc.w + ' ' + doc.h}
+            style={style}
+            aria-label="Midpoint outline"
+          >
+            <path d={light.outline} />
+            <path d={light.outline} />
+          </svg>
+        )}
         {(ui.grid || (z >= 14 && !ui.opts.noGrid)) && (
           <div
             className="grid"
@@ -768,6 +1001,11 @@ export function Stage() {
           })}
         <div id="cursor" style={{ display: 'none' }} />
       </div>
+      {lt.on && lt.mode === 'Side by side' && (light.prev != null || light.next != null) && (
+        <LightSides view={light} region={[l, t, w, h]} z={z} />
+      )}
+      <TransformBox l={l} t={t} z={z} />
+      <SymmetryGuide toDoc={coords} />
       {ui.rulers &&
         [w, h].map((n, i) => {
           let step = 2 ** Math.ceil(Math.log2(48 / z));

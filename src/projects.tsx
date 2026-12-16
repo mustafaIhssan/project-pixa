@@ -1,7 +1,10 @@
 import { strToU8, zipSync } from 'fflate';
 import { useState } from 'react';
 import { filePicker, read, resize, run, transform } from './actions';
-import { blank, canvas, cell, col, composite, counts, current, hex, nearest, remap, single } from './engine';
+import { at, colorsIn, frameTotal, mapCels } from './animation';
+import { blank, canvas, cell, col, composite, current, hex, nearest, pixels, remap, single } from './engine';
+import { encodeIndexedPNG } from './png';
+import { spriteSheet } from './spritesheet';
 import {
   api,
   commit,
@@ -21,7 +24,7 @@ import {
   work,
 } from './session';
 import { isolate } from './stage';
-import { B, Choice, Num, Range } from './widgets';
+import { B, Check, Choice, Num, Range } from './widgets';
 const presets = [8, 16, 24, 32, 48, 64, 128, 256, 512, 1024, 2048]
   .map((n) => [n, n])
   .concat([
@@ -357,12 +360,12 @@ export function Geometry() {
   );
 }
 export function Mode() {
+  // Converting to indexed maps the colors of every frame.
   let p = doc.palette.map(col),
-    map = Object.fromEntries(counts(doc.layers).map(({ c }) => [c, hex(nearest(col(c), p))])),
+    map = Object.fromEntries(colorsIn(doc).map(({ c }) => [c, hex(nearest(col(c), p))])),
     next = {
-      ...doc,
+      ...(doc.indexed ? doc : mapCels(doc, (c) => ({ ...c, p: remap(c.p, map) }))),
       indexed: !doc.indexed,
-      layers: doc.indexed ? doc.layers : doc.layers.map((l) => ({ ...l, p: remap(l.p, map) })),
     };
   return (
     <>
@@ -518,11 +521,23 @@ export function Export() {
     [pattern, P] = useState('{name}_{item}'),
     [from, F] = useState(1),
     [to, U] = useState(doc.sheet.rows * doc.sheet.cols),
-    [busy, A] = useState(false);
+    [indexed, X] = useState(false),
+    [which, W] = useState('Current animation'),
+    [busy, A] = useState(false),
+    [pack, K] = useState({ preset: 'JSON Hash', padding: 1, extrude: false, pot: false, dropEmpty: true });
+  // Indexed PNGs keep doc.palette slots, recolored by the active variation, so palette-swap
+  // shaders see the same indices. Other colors are appended while there is room.
+  const slots = (variant = doc.variant) => {
+    let map = doc.variants[variant]?.map;
+    return map ? doc.palette.map((c) => map[c] || c) : doc.palette;
+  };
+  const indexedPNG = (c: HTMLCanvasElement, palette = slots()) =>
+    encodeIndexedPNG(pixels(c), c.width, c.height, palette);
   async function go() {
     A(true);
     try {
       let name = doc.name.replace(/[^\w -]/g, '_') || 'Pixa',
+        notices: string[] = [],
         files = {},
         s = doc.sheet;
       function image(c, r = [0, 0, c.width, c.height], k = 1) {
@@ -535,9 +550,46 @@ export function Export() {
         return a;
       }
       if (type === 'PIXA') download(new Blob([await work({ d: doc })]), name + '.pixa');
-      else if (['PSD', 'ASEPRITE'].includes(type)) {
+      else if (type === 'PSD') {
         let { encode } = await import('./formats');
-        download(new Blob([encode(doc, type)]), name + '.' + type.toLowerCase());
+        download(new Blob([encode(doc, type)]), name + '.psd');
+        if (frameTotal(doc) > 1) notify('PSD export holds the current frame only');
+      } else if (type === 'ASEPRITE') {
+        // Every frame of every animation, one tag per animation, with linked cels.
+        let { encodeAseprite } = await import('./formats'),
+          out = encodeAseprite(doc);
+        download(new Blob([out.bytes as any]), name + '.aseprite');
+        notices = out.notices;
+      } else if (['GIF', 'APNG', 'Frames (ZIP)'].includes(type)) {
+        // One file per animation, or a ZIP of them for All animations.
+        let M = await import('./animexport'),
+          compose = (f) => pixels(composite(f)),
+          all = doc.animations.length > 1 && which === 'All animations',
+          animations = all ? undefined : [at(doc).a],
+          options = { scale: +scale, animations, name },
+          label = all ? '' : '_' + M.animationNames(doc)[at(doc).a];
+        if (type === 'Frames (ZIP)') {
+          let out = M.frameFiles(doc, compose, options);
+          download(new Blob([M.zip(out.files) as any]), name + label + '_frames.zip');
+        } else {
+          let out = M.animationFiles(doc, type as 'GIF' | 'APNG', compose, options),
+            [only] = Object.values(out.files);
+          notices = out.notices;
+          if (all) download(new Blob([M.zip(out.files) as any]), name + '_' + type.toLowerCase() + '.zip');
+          else download(new Blob([only as any]), name + label + '.' + type.toLowerCase());
+        }
+      } else if (type === 'Sprite sheet') {
+        // One row per animation and one column per frame, with TexturePacker JSON and frame tags.
+        let { encodePng } = await import('./atlas'),
+          sheet = spriteSheet(doc, (f) => pixels(composite(f)), { name, scale: +scale }),
+          zip = zipSync(
+            {
+              [name + '.png']: encodePng(sheet.pixels, sheet.w, sheet.h),
+              [name + '.json']: strToU8(JSON.stringify(sheet.data, null, 2)),
+            },
+            { level: 0 },
+          );
+        download(new Blob([zip as any]), name + '_sheet.zip');
       } else if (type === 'Metadata')
         download(
           new Blob([
@@ -561,6 +613,26 @@ export function Export() {
           ),
           name + '_palettes.png',
         );
+      } else if (type === 'PNG (indexed)')
+        download(new Blob([indexedPNG(image(composite(doc), undefined, +scale))]), name + '.png');
+      else if (type === 'Atlas') {
+        let { atlas, encodePng } = await import('./atlas'),
+          a = atlas(pixels(composite(doc)), doc.w, s, name, {
+            format: pack.preset === 'JSON Array' ? 'array' : 'hash',
+            padding: pack.padding,
+            extrude: pack.extrude ? 1 : 0,
+            pot: pack.pot,
+            dropEmpty: pack.dropEmpty,
+            scale: +scale,
+          });
+        let zip = zipSync(
+          {
+            [name + '.png']: encodePng(a.pixels, a.w, a.h),
+            [name + '.json']: strToU8(JSON.stringify(a.data, null, 2)),
+          },
+          { level: 0 },
+        );
+        download(new Blob([zip as any]), name + '_atlas.zip');
       } else if (['PNG', 'JPEG', 'WebP'].includes(type)) {
         let out = image(composite(doc), undefined, +scale);
         if (type === 'JPEG') {
@@ -574,24 +646,27 @@ export function Export() {
         }
         download(await png(out, 'image/' + type.toLowerCase()), name + '.' + type.toLowerCase());
       } else {
-        async function add(item, c) {
+        async function add(item, c, palette = slots()) {
           let n = pattern
             .replaceAll('{name}', name)
             .replaceAll('{item}', item)
             .replace(/[^\w -]/g, '_');
           if (!n || files[n + '.png']) n += '_' + Object.keys(files).length;
-          files[n + '.png'] = new Uint8Array(await (await png(c)).arrayBuffer());
+          files[n + '.png'] = indexed
+            ? indexedPNG(c, palette)
+            : new Uint8Array(await (await png(c)).arrayBuffer());
         }
         let base = composite(doc);
         if (type === 'Sprites')
           for (let i = from - 1; i < to; i++)
             await add(s.names?.[i] || String(i + 1), image(base, cell(s, i), +scale));
         if (type === 'Layers')
-          for (let l of doc.layers) await add(l.name, image(canvas(doc.w, doc.h, l.p), undefined, +scale));
+          for (let l of doc.layers)
+            await add(l.name, image(canvas(doc.w, doc.h, l.p), undefined, +scale), doc.palette);
         if (type === 'Variants') {
-          await add('original', image(composite({ ...doc, variant: -1 }), undefined, +scale));
+          await add('original', image(composite({ ...doc, variant: -1 }), undefined, +scale), doc.palette);
           for (let [i, v] of doc.variants.entries())
-            await add(v.name, image(composite({ ...doc, variant: i }), undefined, +scale));
+            await add(v.name, image(composite({ ...doc, variant: i }), undefined, +scale), slots(i));
         }
         if (type === 'Resolutions') for (let k of [1, 2, 3, 4]) await add(k + 'x', image(base, undefined, k));
         files['metadata.json'] = strToU8(
@@ -600,6 +675,7 @@ export function Export() {
         download(new Blob([zipSync(files, { level: 0 }) as any]), name + '.zip');
       }
       modal();
+      if (notices.length) notify(notices.join(' '));
     } catch (e) {
       notify(e.message);
     } finally {
@@ -619,6 +695,7 @@ export function Export() {
           value={type}
           items={[
             'PNG',
+            'PNG (indexed)',
             'PIXA',
             'WebP',
             'JPEG',
@@ -628,6 +705,11 @@ export function Export() {
             'Layers',
             'Variants',
             'Resolutions',
+            'Atlas',
+            'Sprite sheet',
+            'GIF',
+            'APNG',
+            'Frames (ZIP)',
             'Palette texture',
             'Metadata',
           ]}
@@ -646,13 +728,84 @@ export function Export() {
           <Num label="To" value={to} min={from} max={doc.sheet.rows * doc.sheet.cols} on={U} />
         </div>
       )}
-      {['Sprites', 'Layers', 'Variants', 'PNG', 'JPEG', 'WebP'].includes(type) && (
+      {['Sprites', 'Layers', 'Variants', 'Resolutions'].includes(type) && (
+        <Check label="Indexed PNG files" value={indexed} on={X} />
+      )}
+      {type === 'PNG (indexed)' && (
+        <small>8-bit palette PNG in palette order, for palette-swap shaders. At most 256 colors.</small>
+      )}
+      {type === 'Atlas' && (
+        <>
+          <div className="row">
+            <Choice
+              title="Atlas data"
+              value={pack.preset}
+              items={['JSON Hash', 'JSON Array']}
+              on={(preset) => K({ ...pack, preset })}
+            />
+            <Num label="Padding" max={64} value={pack.padding} on={(padding) => K({ ...pack, padding })} />
+          </div>
+          <div className="row">
+            <Check label="Extrude 1 px" value={pack.extrude} on={(extrude) => K({ ...pack, extrude })} />
+            <Check label="Power of two" value={pack.pot} on={(pot) => K({ ...pack, pot })} />
+            <Check label="Skip empty" value={pack.dropEmpty} on={(dropEmpty) => K({ ...pack, dropEmpty })} />
+          </div>
+          <small>Trims and packs sprites up to 4096 × 4096. ZIP with PNG and TexturePacker JSON.</small>
+        </>
+      )}
+      {type === 'Sprite sheet' && (
+        <small>
+          One row per animation and one column per frame. ZIP with PNG and TexturePacker JSON with durations
+          and frame tags.
+        </small>
+      )}
+      {[
+        'Sprites',
+        'Layers',
+        'Variants',
+        'PNG',
+        'PNG (indexed)',
+        'JPEG',
+        'WebP',
+        'Atlas',
+        'Sprite sheet',
+        'GIF',
+        'APNG',
+        'Frames (ZIP)',
+      ].includes(type) && (
         <label>
           Scale ×<Choice value={scale} items={['1', '2', '3', '4', '6', '8', '10', '16']} on={S} />
         </label>
       )}
-      {['PSD', 'ASEPRITE'].includes(type) && (
-        <small>Basic RGBA layers only. Use PIXA to preserve masks, effects and variants.</small>
+      {['GIF', 'APNG', 'Frames (ZIP)'].includes(type) && doc.animations.length > 1 && (
+        <label>
+          Animations
+          <Choice value={which} items={['Current animation', 'All animations']} on={W} />
+        </label>
+      )}
+      {type === 'GIF' && (
+        <small>
+          Loops or plays once like the animation, with its direction. 1-bit transparency, at most 256 colors
+          per frame, and durations in 10 ms steps.
+        </small>
+      )}
+      {type === 'APNG' && <small>Animated PNG with full alpha and exact durations.</small>}
+      {type === 'Frames (ZIP)' && (
+        <small>
+          One PNG per frame in a folder per animation, with durations and pivots in animation.json.
+        </small>
+      )}
+      {type === 'PSD' && (
+        <small>
+          Basic RGBA layers of the current frame only. Use PIXA to preserve frames, masks, effects and
+          variants.
+        </small>
+      )}
+      {type === 'ASEPRITE' && (
+        <small>
+          Every frame, a tag per animation, durations, linked cels and groups. Pivots, effects and variants
+          stay in PIXA.
+        </small>
       )}
       <div className="row">
         <B on={() => modal('Linked PNG')}>Link PNG</B>

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Escape closes the onion skin and animation menus in the timeline even while one of their fields has focus.
 - Soft brush strokes keep full strength along their length instead of fading behind the last dab.
 - Erasing at low opacity always reaches full transparency instead of leaving near-invisible pixels.
 - PSD files store and read layers bottom to top, so exports open correctly in Photoshop and imports keep their stack order and clipping.
@@ -22,14 +23,46 @@
 - Polygon select and Crop work on locked layers like the other selection tools.
 - JPEG exports place transparency on white. Unsupported WebP encoding reports an error.
 - Damaged project metadata is repaired on open.
+- Command-line export applies group opacity and blend modes, and the on-canvas transform moves every layer of a selected group.
 - Switching documents waits for a linked PNG export in progress, instead of releasing editing control mid-export.
 
 ### Added
 
+- Animation timeline: a collapsible panel under the canvas in Studio and a strip along the bottom in Canvas mode that a swipe up expands. Rows of frame thumbnails with durations, multi-select, drag to reorder, move between rows or Alt-copy, Ctrl+C/V while focused, inline rename and a row menu for duplicate, Mirror animation, delete, direction, loop and pivot. Buttons add, delete, link and unlink frames and set Same in every frame. Window → Timeline shows or hides it.
+- Play on canvas with Enter or ▶, following frame durations, direction and loop. Drawing or any edit pauses it, and playback adds no undo steps or saves per frame.
+- Frame stepping with `,` and `.`, Alt+`,` and Alt+`.` for the first and last frame, Alt+↑ and Alt+↓ for animations, arrow keys in the timeline and a two-finger swipe in Canvas mode. All are rebindable.
+- Onion skinning with O: frames before in red and after in blue, 1 to 5 each side, adjustable opacity and an option to wrap a looping animation. It is drawn under the artwork and never exported.
+- The Preview window is now a player with play and pause, an animation choice, direction, loop, 1–8× zoom, background choice, and a frame strip whose durations can be typed or dragged, with an FPS field for the selected frames.
+- Used Colors counts all frames, This animation or This frame.
+- Edits across frames: with several frames selected in the timeline, the Move tool (dragging and the new arrow-key nudges), Image → Offset…, Flip horizontal, Flip vertical and Rotate 90° change every selected frame in one undo step. Linked cels and Same in every frame layers change once, and locked layers are skipped. The timeline shows "Edits apply to N frames" with a toggle to edit one frame. Drawing always changes only the current frame.
+- Replace colors and Hue shift gain a Selected frames scope, chosen by default while several frames are selected.
+- Inbetween light table (Shift+O, Animation → Light table): the previous and next frames at 50%, overlaid under the artwork or side by side, with an optional dashed midpoint outline. Looping animations wrap at their ends. It is never artwork, hides during playback and takes turns with onion skin.
+- With the Move tool, arrow keys move the layer's pixels (or the selected ones) by 1 pixel, or 10 with Shift.
+
+- Animation foundation: projects hold several named animations of frames with their own durations, direction, loop and pivots. Frames can share linked cels, and Layer properties → Same in every frame keeps one cel throughout each animation. Adding, duplicating, deleting, merging and flattening layers work frame by frame.
+- PIXA version 2 stores frames and each unique cel once. Version 1 projects open as one animation with one frame. Undo history keeps frames.
+- Image → Convert sheet to animation turns each sprite sheet row into an animation and each cell into a frame. Image → Convert animation to sheet does the reverse.
+- Export → Sprite sheet writes a PNG with one row per animation and one column per frame, plus TexturePacker JSON with frame durations and Aseprite-style frame tags. A linked PNG of a project with several frames writes the whole sheet.
+- Export → GIF and APNG write each animation with its durations, direction and loop, and Export → Frames (ZIP) writes one PNG per frame with animation.json. With several animations, All animations exports them together. GIF rounds durations to 10 ms steps and reduces frames above 256 colors with a notice; APNG keeps full alpha and exact durations.
+- Aseprite files open with every frame: tags become animations (frames outside every tag go into "Untagged"), linked cels stay linked, group layers become groups, and grayscale and indexed files convert to RGBA. A notice names dropped tilemap layers, user data and slices. Aseprite export writes every frame of every animation with a tag per animation, durations, linked cels and group layers.
+- The command line gains `--sheet`, `--gif`, `--apng` and `--frames`.
+- Replace colors and Hue shift choose All frames, This animation or This frame. Palette edits, swaps, reduction and color mode changes recolor every frame.
+- Frames above 256 MB of unique pixels show a warning, and above 512 MB adding frames, animations or layers is refused.
+- On-canvas transform with Ctrl+T or Edit → Transform: drag handles to scale (Shift keeps proportions), the round handle or outside the box to rotate (Shift steps by 15°) and inside to move. An options bar takes exact values. Enter or Apply commits one undo step, Esc or Cancel restores.
+- RotSprite rotation keeps pixel art crisp at any angle using only the colors already in the artwork. It is the default for angles other than quarter turns, which stay exact. Nearest is still available.
+- Symmetry drawing guides: Vertical, Horizontal, Quadrant and Radial (2–16 segments), mirrored or rotational. Drag the guide's center and angle handles on the canvas. Copies are pixel exact for axis-aligned mirrors and quarter turns, and apply to Pencil, Brush, Eraser, Line, Rectangle, Ellipse, Polygon and Fill on layers with drawing assist on. Edit → Symmetry options, tool options and Shift+S (Toggle symmetry). Guide settings are saved with the project.
 - Undo history and named snapshots are kept after closing or reloading a project and move with it to another device. History → Clear steps forgets them.
 - Gallery projects can be moved to `Pixa/Trash` on the PC.
+- Reference images, with their window position, size, zoom, opacity and visibility, are kept with each project and restored when it opens. Preview, reference and panel windows remember where they were in each layout and stay on screen on smaller displays.
 - Each project keeps its 100 newest backups.
+- Export → Atlas trims and packs sprite cells into one texture with TexturePacker JSON Hash or Array data for Phaser, PixiJS and other engines.
+- `npm run export` (`node cli.mjs`) exports PNG, sprites and atlases from the command line without the server.
 - Alt+N, Alt+T and Backspace alternatives for shortcuts that browsers or keyboards reserve.
+- Palette Studio imports and exports GIMP .gpl, JASC .pal, .hex, Adobe .ase swatches, PNG strips and JSON, and reads palettes from images.
+- Export → PNG (indexed) writes 8-bit palette PNGs that keep palette slot order for palette-swap shaders. Batch exports can write indexed PNGs too.
+- Pixel tools: with View → Tiling on, strokes, shapes and fills wrap across the sheet or isolated cell edges. Image → Offset… shifts layers with wraparound. Shade ink for Pencil and Brush steps colors along palette ramps. Layer → Outline… draws an inside or outside outline.
+- Group layers have their own opacity and blend mode. Pass through keeps today's rendering; other settings blend the group as one image. Clicking a group header selects its layers, so Move, Transform, flips and rotation apply to the whole group in one undo step.
+- Select menu operations: grow, shrink and border by 1 to 64 pixels with a square or diamond shape, smooth, select layer pixels (also Ctrl-click a layer thumbnail), numeric scaling of the outline, and named selections saved in the project. Arrow keys move the selection outline while a selection tool is active. Select all, Deselect, Invert and the new commands are undo steps.
 
 ### Performance
 
