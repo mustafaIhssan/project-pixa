@@ -143,6 +143,15 @@ Turn any project into a tileset with **Tiles → Tileset…**. Pick a tile size 
 - **Lay out a level.** Stamp tiles or a rectangle of them from the **Tiles** panel, then erase, fill or pick cells. Save a stamp by name to reuse it. **Cell select** copies, pastes and moves cells.
 - **Paint on the map.** A pencil stroke on a cell edits its tile everywhere it appears. Hold **Shift**, or switch the toolbar to **Unlinked**, to change only that cell. **Relink** drops the change and **Make into new tiles** keeps it as a tile of its own.
 - **Reorder tiles safely.** Swap, insert and delete tiles in the Tiles panel and the map follows.
+
+**Paint terrain, not tiles.** Mark the corners and sides of your tiles with terrains like grass and dirt, then paint with the **Terrain** tool (**T**). Pixa picks the tile that fits each cell and its neighbors, so edges round off by themselves.
+
+![Painting a meadow with the Terrain tool, cutting a dirt path through it, then placing a signpost flipped and turned](docs/assets/demonstrations/autotiling.gif)
+
+- **Choose how tiles match.** Match by **Corners** for ground that blends, **Sides** for paths and fences, or **Corners and sides** for the 47-tile blob used for walls and cliffs.
+- **Start from a template.** **New terrain template** adds empty tiles already marked for the whole set, so you only draw into them. The Tiles panel shows which combinations are still missing, and the map marks cells without an exact tile in orange.
+- **Add variety.** Tiles with the same marks are mixed at random by weight, and the mix stays put when you paint again.
+- **Flip and turn tiles.** Press **X** and **Y** to flip the tiles you're about to place and **Z** to turn them, or use the buttons in the tool options. A set can also allow flips and turns, so one corner tile covers all four corners.
 - **Take it to your engine.** Export a **Map PNG** or a **Tiled map** (`.tmj` with its tileset PNG), from the app or with `npm run export -- <project> --map --tiled`.
 
 **Keep a game asset in sync.** On your PC, open **File → Devices**, register an asset folder, and enable **Allow PNG exports**. Choose **File → Linked PNG** and give the file a name. Pixa updates it after you pause drawing. If another program changes that PNG, Pixa pauses automatic export so you can review both versions.
@@ -170,7 +179,7 @@ Pixa runs locally without an account. Your PC keeps projects and backups in the 
 | PSD | Basic 8-bit RGB raster layers of the current frame, without groups. Keep the original for advanced Photoshop features. |
 | ASE, ASEPRITE | Import and export with every frame, tags, durations, linked cels, and group layers. Tilemaps, user data, and most slices are dropped. |
 | GIF, APNG | Animation export with durations, direction, and loop. GIF holds 256 colors per frame and 1-bit transparency. |
-| Tiled (`.tmj`) | Tile map export as Tiled JSON with its tileset PNG. Each distinct unlinked cell adds a tile to the exported tileset. |
+| Tiled (`.tmj`) | Tile map export as Tiled JSON with its tileset PNG, flip flags and terrain sets as Wang sets. Each distinct unlinked cell adds a tile to the exported tileset. |
 | ZIP, JSON | Sprite sheets, packed atlases, one PNG per frame, and batch exports for sprites, layers, scales, and variants, with metadata |
 
 [File format details](docs/FILE_FORMAT.md) · [Beta limitations](docs/ROADMAP.md) · [User guide](docs/GUIDE.md)
@@ -204,6 +213,7 @@ The public beta covers static and animated sprites and pixel art. Checked items 
 - [x] Animation timeline, onion skinning, tags, playback, animated GIF and APNG export, edits across frames and an inbetween light table
 - [ ] Broader PSD and Aseprite compatibility
 - [x] Tile map editor with live map preview, linked and unlinked map painting, stamps and Tiled export
+- [x] Autotiling with terrain sets, and flipped and turned tiles
 - [x] Pixel brushes with shaped tips, angle, flips, scatter, jitter, color variation, pressure curves and dither patterns
 - [ ] Arabic localization
 - [ ] Standalone Windows installer

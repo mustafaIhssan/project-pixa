@@ -37,6 +37,11 @@
 | Two-finger swipe left or right (Canvas mode) | Next or previous frame |
 | Shift+Tab | Switch between Tileset and Map view (tileset projects) |
 | S | Tile stamp |
+| X / Y (Map view, Tile stamp or Tile fill) | Flip the tiles about to be placed horizontally or vertically |
+| Z / Shift+Z (Map view, Tile stamp or Tile fill) | Turn the tiles about to be placed clockwise or counter-clockwise |
+| T | Terrain: mark tiles in Tileset view, paint terrain in Map view |
+| Shift+T | Terrain fill |
+| Right-click with Terrain or Terrain fill | Paint no terrain, or clear a mark |
 | Shift+stroke on the map | Paint unlinked (or linked while Unlinked is on) for one stroke |
 | Ctrl+C / Ctrl+X / Ctrl+V / Delete (Map view) | Copy, cut, paste or clear the selected cells |
 

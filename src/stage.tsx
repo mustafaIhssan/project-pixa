@@ -46,19 +46,26 @@ import {
   emptyBrush,
   fillCells,
   freeTiles,
+  grid,
   growRows,
   inGrid,
   mapOn,
   mapSize,
   moveCells,
+  orientOf,
+  ORIENT_NAMES,
   ref,
   refX,
   refY,
+  source,
   stamp,
   strokeOverrides,
+  tileOf,
+  turnBrush,
   usage,
   EMPTY,
   type Brush,
+  type Turn,
 } from './tilemap';
 import { SymmetryGuide } from './symmetryguide';
 import { ramps, shade, shadeSteps, wrap, wrapFlood } from './tools';
@@ -78,6 +85,8 @@ import {
   type Placed,
 } from './brushes';
 import { TransformBox } from './transformbox';
+import { paintTerrain, terrainMisses, terrainRegion } from './terrain';
+import { chosenSet, chosenTerrain, endMarking, markAt, TerrainMarks, terrainShown } from './terrainui';
 export let execute: (cmd: string) => void;
 export function commands(fn) {
   execute = fn;
@@ -679,6 +688,15 @@ export function tileBrush(): Brush {
   const b = ui.tileBrush as Brush | undefined;
   return b && b.cells.length === b.w * b.h ? b : { w: 1, h: 1, cells: [0] };
 }
+/** Tools whose brush X, Y, Z and Shift+Z flip and turn in Map view. */
+export const ORIENT_TOOLS = ['Tile stamp', 'Tile fill'];
+export const orienting = () => mapView() && ORIENT_TOOLS.includes(ui.tool);
+/** Flips or turns the brush the tile tools place, with each tile in it. */
+export function turnTiles(t: Turn) {
+  set({ tileBrush: turnBrush(tileBrush(), t) });
+  const o = orientOf(ui.tileBrush.cells.find((c: number) => c >= 0) ?? 0);
+  if (ui.tileBrush.w * ui.tileBrush.h === 1) notify(ORIENT_NAMES[o] || 'Upright');
+}
 /** Painting is linked unless switched off; Shift turns it around for one stroke. */
 export const linkedPainting = (shift = false) => !ui.unlinked !== shift;
 const cellAt = (x: number, y: number) => {
@@ -711,6 +729,22 @@ function mapDown(e, a: number, b: number, tool: string) {
       drag = { map: true, tool, start: [c.cx, c.cy] };
       set({ cellSel: [c.cx, c.cy, 1, 1] });
     }
+    return;
+  }
+  if (tool === 'Terrain' || tool === 'Terrain fill') {
+    const [, k] = chosenSet();
+    if (k < 0) return notify('Add a terrain set first · Tiles panel → Terrain');
+    pausePlayback();
+    const t = e.button === 2 ? 0 : chosenTerrain(tm.terrains![k]);
+    if (tool === 'Terrain fill') {
+      const region = terrainRegion(tm, k, hit.cx, hit.cy);
+      if (!region.length) return notify('Terrain fill starts on terrain or an empty cell');
+      drag = { map: true, tool, base: doc };
+      preview({ ...doc, tilemap: paintTerrain(tm, k, region, t) });
+      return;
+    }
+    drag = { map: true, tool, base: doc, k, t, painted: new Set<number>() };
+    mapTerrain(hit.i);
     return;
   }
   if (['Tile stamp', 'Tile erase', 'Tile fill'].includes(tool)) {
@@ -788,8 +822,10 @@ function mapDown(e, a: number, b: number, tool: string) {
           drag.cells[c.i] = r;
           drag.claimed = true;
         }
-        if (!inGrid(work, r)) return -1;
-        return (refY(r) * s + (y % s)) * W + refX(r) * s + (x % s);
+        if (!inGrid(work, tileOf(r))) return -1;
+        // A flipped or turned cell edits its tile where the stroke shows on the map.
+        const [u, v] = source(orientOf(r), s, x % s, y % s);
+        return (refY(r) * s + v) * W + refX(r) * s + u;
       },
     };
     preview(editPixels(work, p));
@@ -812,6 +848,13 @@ function mapDown(e, a: number, b: number, tool: string) {
   }
   apply(a, b, e.pointerType === 'pen' ? e.pressure : 1);
 }
+/** Terrain tool: paints the cells of the drag so far over the map it started on. */
+function mapTerrain(i: number) {
+  const g = drag;
+  if (g.painted.has(i)) return;
+  g.painted.add(i);
+  preview({ ...g.base, tilemap: paintTerrain(g.base.tilemap, g.k, [...g.painted], g.t) });
+}
 /** Tile tools: place, erase or fill at a cell. Bigger brushes step by their own size. */
 function mapTiles(cx: number, cy: number) {
   const g = drag,
@@ -828,6 +871,12 @@ function mapTiles(cx: number, cy: number) {
 function mapMove(x: number, y: number, pressure: number) {
   const tm = doc.tilemap!,
     s = tm.size;
+  if (drag.tool === 'Terrain') {
+    const c = cellAt(clamp(x, 0, tm.cols * s - 1), clamp(y, 0, tm.rows * s - 1));
+    if (c) mapTerrain(c.i);
+    return;
+  }
+  if (drag.tool === 'Terrain fill') return;
   if (drag.tool === 'Cell select' || drag.tool === 'Cell move' || drag.tool.startsWith('Tile ')) {
     const cx = clamp(Math.floor(x / s), 0, tm.cols - 1),
       cy = clamp(Math.floor(y / s), 0, tm.rows - 1);
@@ -849,11 +898,16 @@ function mapMove(x: number, y: number, pressure: number) {
 function mapUp(g) {
   const { tool, base } = g;
   if (tool === 'Cell select') return;
-  if (tool === 'Cell move' || tool.startsWith('Tile ')) {
+  if (tool === 'Cell move' || tool.startsWith('Tile ') || tool.startsWith('Terrain')) {
     if (doc !== base)
       commit(
-        { 'Cell move': 'Move cells', 'Tile stamp': 'Place tiles', 'Tile erase': 'Erase tiles' }[tool] ||
-          'Fill tiles',
+        {
+          'Cell move': 'Move cells',
+          'Tile stamp': 'Place tiles',
+          'Tile erase': 'Erase tiles',
+          Terrain: 'Paint terrain',
+          'Terrain fill': 'Fill terrain',
+        }[tool] || 'Fill tiles',
         doc,
         base,
       );
@@ -888,7 +942,9 @@ function tileInfo(x: number, y: number) {
       ', ' +
       c.cy +
       (r >= 0 ? ' · tile ' + refX(r) + ', ' + refY(r) : ' · empty') +
-      (tm.overrides?.[c.i] ? ' · unlinked' : '')
+      (ORIENT_NAMES[orientOf(r)] ? ' · ' + ORIENT_NAMES[orientOf(r)] : '') +
+      (tm.overrides?.[c.i] ? ' · unlinked' : '') +
+      (chosenSet()[1] >= 0 && terrainMisses(tm, chosenSet()[1]).has(c.i) ? ' · no exact terrain tile' : '')
     );
   }
   if (!inside(x, y) || x >= Math.floor(doc.w / s) * s || y >= Math.floor(doc.h / s) * s) return '';
@@ -949,7 +1005,16 @@ function down(e) {
     return;
   }
   if (mapView()) return mapDown(e, a, b, tool);
-  if (TILE_TOOLS.includes(tool)) return notify(tool + ' works in Map view');
+  // In Tileset view the Terrain tool marks the corners, sides and centers of tiles.
+  if (tool === 'Terrain' && mapOn(doc)) {
+    if (!editable()) return;
+    const [fx, fy] = coords(e.clientX, e.clientY),
+      size = doc.tilemap!.size;
+    drag = { tool, marking: true };
+    markAt(fx / size, fy / size, e.button === 2, true);
+    return;
+  }
+  if (TILE_TOOLS.includes(tool) || tool === 'Terrain fill') return notify(tool + ' works in Map view');
   if (!inside(a, b)) return;
   if (
     doc.sheet.cols * doc.sheet.rows > 1 &&
@@ -1147,6 +1212,11 @@ function move(e) {
     x = Math.round((x + drag.prev[0] * ui.smooth) / (1 + ui.smooth));
     y = Math.round((y + drag.prev[1] * ui.smooth) / (1 + ui.smooth));
   }
+  if (drag.marking) {
+    const [fx, fy] = coords(e.clientX, e.clientY),
+      size = doc.tilemap!.size;
+    return markAt(fx / size, fy / size, false, false);
+  }
   if (drag.map) return mapMove(x, y, drag.pen ? e.pressure : 1);
   apply(clamp(x, -doc.w, doc.w * 2), clamp(y, -doc.h, doc.h * 2), drag.pen ? e.pressure : 1);
 }
@@ -1179,6 +1249,7 @@ function up(e) {
   let { tool, base, start, prev, ramp } = g;
   last = null;
   drag = null;
+  if (g.marking) return endMarking();
   if (g.map) return mapUp(g);
   if (!base) return;
   if (['Marquee', 'Oval select', 'Lasso', 'Polygon select', 'Crop', 'Wand', 'Select color'].includes(tool)) {
@@ -1270,7 +1341,7 @@ function MapMarks({ z }: { z: number }) {
     b = ui.tool === 'Tile stamp' ? tileBrush() : ui.tool === 'Tile erase' ? emptyBrush(1, 1) : null,
     sel = ui.cellSel as number[] | null,
     same: number[] = [];
-  if (r >= 0) tm.cells.forEach((x, i) => x === r && same.push(i));
+  if (r >= 0) tm.cells.forEach((x, i) => tileOf(x) === tileOf(r) && same.push(i));
   const cellRect = (i: number, cls: string, k: string | number = i) => (
     <rect key={k} className={cls} x={i % cols} y={Math.floor(i / cols)} width={1} height={1} />
   );
@@ -1289,6 +1360,55 @@ function MapMarks({ z }: { z: number }) {
             <line key={'h' + k} className="cellline" x1={0} y1={k - cols + 2} x2={cols} y2={k - cols + 2} />
           ),
         )}
+      {ui.mapGrid &&
+        tm.cells.map((c, i) => {
+          const o = orientOf(c);
+          if (!o) return null;
+          // An arrow toward where the tile's top edge shows, hollow when it is mirrored.
+          const k = [1, 3, 5, 7].find((k) => source(o, 3, k % 3, Math.floor(k / 3)).join() === '1,0')!,
+            dx = (k % 3) - 1,
+            dy = Math.floor(k / 3) - 1,
+            x = (i % cols) + 0.5,
+            y = Math.floor(i / cols) + 0.5,
+            pt = (f: number, side: number) => x + dx * f - dy * side + ' ' + (y + dy * f + dx * side);
+          return (
+            <path
+              key={'t' + i}
+              className={'turned' + ([1, 2, 4, 7].includes(o) ? ' mirrored' : '')}
+              d={'M' + pt(0.4, 0) + 'L' + pt(0.18, 0.16) + 'L' + pt(0.18, -0.16) + 'z'}
+            />
+          );
+        })}
+      {chosenSet()[1] >= 0 &&
+        [...terrainMisses(tm, chosenSet()[1])].map((i) => {
+          const x = (i % cols) + 0.5,
+            y = Math.floor(i / cols) + 0.5;
+          return (
+            <path
+              key={'m' + i}
+              className="terrainmiss"
+              d={
+                'M' +
+                x +
+                ' ' +
+                (y - 0.2) +
+                'L' +
+                (x + 0.2) +
+                ' ' +
+                y +
+                'L' +
+                x +
+                ' ' +
+                (y + 0.2) +
+                'L' +
+                (x - 0.2) +
+                ' ' +
+                y +
+                'z'
+              }
+            />
+          );
+        })}
       {Object.keys(tm.overrides || {}).map((k) => {
         const i = +k,
           x = (i % cols) + 1,
@@ -1451,6 +1571,17 @@ export function Stage() {
           />
         )}
         {mv && <MapMarks z={z} />}
+        {!mv && mapOn(doc) && terrainShown() && ui.isolated == null && chosenSet()[0] && (
+          <div
+            className="terrainoverlay"
+            style={{
+              width: grid(doc).cols * doc.tilemap!.size * z,
+              height: grid(doc).rows * doc.tilemap!.size * z,
+            }}
+          >
+            <TerrainMarks set={chosenSet()[0]!} cols={grid(doc).cols} rows={grid(doc).rows} />
+          </div>
+        )}
         {!mv && light.outline && (
           <svg
             className="midline"

@@ -1,3 +1,12 @@
+# PIXA archive version 4
+
+Version 4 is version 3 for a tile map with flipped or turned cells or terrain sets, which older builds would draw as empty cells or drop. A tile map without them is still written as version 3, with `format: 3`, and the rest of this section applies to both.
+
+- A cell or stamp value of 0 or more is a tile reference plus `orientation × 2^29`. The orientation's bits are Tiled's flip flags: 4 flips horizontally, 2 vertically and 1 swaps x and y, which is applied first. So a reference turned 90° clockwise has orientation 5. Values of 8 × 2^29 and over are not tiles.
+- `terrains` is optional: up to 8 sets `{ name, mode, terrains, flips, turns, tiles }`. `mode` is `Corners`, `Sides` or `Both`. `terrains` lists 1 to 16 `{ name, color }` with colors as `#RRGGBB`, and marks number them from 1, with 0 for no terrain. `flips` and `turns` are true when the set may place tiles flipped or turned. `tiles` maps a tile reference, without orientation, to `{ m, w }`: `m` holds 9 marks for the top, top right, right, bottom right, bottom, bottom left, left and top left, as Tiled orders Wang IDs, then the center, and `w` is the weight from 0 to 100, 1 when missing.
+
+On opening, sets with an unknown mode or no terrains are dropped, marks out of range become 0, entries that are not 9 marks are dropped and weights out of range become 1.
+
 # PIXA archive version 3
 
 Version 3 is version 2 with a tile map. Pixa writes it only for projects that have one, including a tile map whose Tileset switch is off, so older builds refuse those files instead of dropping the map. Every other project is still written as version 2.
@@ -80,7 +89,7 @@ Each animation exports on its own, playing in its direction: Reverse writes the 
 
 ## Map PNG and Tiled
 
-Export → **Map PNG** draws the current frame's map, unlinked cells included, at a whole-number scale. Export → **Tiled map** downloads a ZIP with `<name>.tmj`, a Tiled 1.10 JSON map with one orthogonal tile layer named Tiles, and `<name>_tileset.png`, embedded as the map's only tileset with `firstgid` 1. A cell's value is its tile index plus 1, counting tiles left to right and top to bottom, and 0 for an empty cell. The tileset PNG is the flattened canvas trimmed to whole tiles. Each distinct unlinked cell adds one tile after the canvas tiles, in extra rows of the exported PNG only, and cells with the same pixels share it. The command line writes the same files with `--map` and `--tiled`.
+Export → **Map PNG** draws the current frame's map, unlinked cells included, at a whole-number scale. Export → **Tiled map** downloads a ZIP with `<name>.tmj`, a Tiled 1.10 JSON map with one orthogonal tile layer named Tiles, and `<name>_tileset.png`, embedded as the map's only tileset with `firstgid` 1. A cell's value is its tile index plus 1, counting tiles left to right and top to bottom, and 0 for an empty cell. The tileset PNG is the flattened canvas trimmed to whole tiles. Each distinct unlinked cell adds one tile after the canvas tiles, in extra rows of the exported PNG only, and cells with the same pixels share it. Flipped and turned cells keep their tile index with Tiled's flip flags added; unlinked ones are drawn as shown in their extra tile. Terrain sets become the tileset's `wangsets`: `corner`, `edge` or `mixed` by mode, a color per terrain and a `wangtiles` entry per marked tile with its first 8 marks as the Wang ID (corner sets keep only corners and edge sets only sides). Weights other than 1 become tile `probability`, and sets that allow flips or turns set the tileset's `transformations`. The command line writes the same files with `--map` and `--tiled`.
 
 ## Brushes
 

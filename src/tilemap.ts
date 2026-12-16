@@ -2,12 +2,37 @@
 // its map is a grid of cells that each show one tile, or nothing. Cells refer to tiles
 // by column and row, so widening the canvas never renumbers them. A cell may also carry
 // an unlinked override: pixels that replace the tile's pixels in that cell only, even
-// with transparency, while pixels it does not set keep following the tile.
+// with transparency, while pixels it does not set keep following the tile. A cell shows
+// its tile in one of 8 orientations, packed above the reference with the same bits as
+// Tiled's flip flags.
 import { mapCels, materialize, syncFrame, type Cel } from './animation.ts';
 import type { Doc, Layer, Sheet } from './engine.ts';
 import { decode, encode } from './selection.ts';
 
 export type Override = { p: Uint32Array; m: Uint8Array };
+/** How a terrain set matches tiles: by corners, by sides, or both (the 47-tile blob). */
+export type TerrainMode = 'Corners' | 'Sides' | 'Both';
+export type Terrain = { name: string; color: string };
+/**
+ * A tile's marks in a terrain set: 9 terrain numbers (0 is no terrain, 1 the first
+ * terrain) for top, top right, right, bottom right, bottom, bottom left, left and top
+ * left, as Tiled orders them, then the center. w is the weight, 1 when missing.
+ */
+export type TileMarks = { m: number[]; w?: number };
+export type TerrainSet = {
+  name: string;
+  mode: TerrainMode;
+  terrains: Terrain[];
+  /** Whether autotiling may show tiles flipped or turned. */
+  flips?: boolean;
+  turns?: boolean;
+  /** Marks by tile reference. */
+  tiles: Record<string, TileMarks>;
+};
+export const TERRAIN_MODES: TerrainMode[] = ['Corners', 'Sides', 'Both'];
+export const MAX_TERRAIN_SETS = 8;
+export const MAX_TERRAINS = 16;
+export const MAX_WEIGHT = 100;
 export type Stamp = { name: string; w: number; h: number; cells: number[] };
 export type Tilemap = {
   /** Off keeps the map in the file, hidden, so turning it on again restores it. */
@@ -17,11 +42,12 @@ export type Tilemap = {
   /** Map size in cells. */
   cols: number;
   rows: number;
-  /** One per cell in reading order: EMPTY or a tile reference from ref(). */
+  /** One per cell in reading order: EMPTY or a tile reference from ref(), with oriented(). */
   cells: number[];
   /** Unlinked overrides by cell index. */
   overrides?: Record<string, Override>;
   stamps?: Stamp[];
+  terrains?: TerrainSet[];
 };
 /** A rectangle of cells to place: a stamp, a picked tile or copied cells. */
 export type Brush = { w: number; h: number; cells: number[]; over?: (Override | undefined)[] };
@@ -41,7 +67,108 @@ export const MAX_TILES = 16384;
 
 export const ref = (x: number, y: number) => y * REF + x;
 export const refX = (r: number) => r % REF;
-export const refY = (r: number) => Math.floor(r / REF);
+export const refY = (r: number) => Math.floor(r / REF) % 8192;
+
+// ---------------------------------------------------------------------------
+// Orientations
+
+/**
+ * A cell's orientation times ORIENT is added to its tile reference. Its bits are Tiled's:
+ * 4 flips horizontally, 2 vertically and 1 swaps x and y, which comes first.
+ */
+export const ORIENT = REF * 8192;
+/** The tile a cell shows, without its orientation. */
+export const tileOf = (c: number) => (c >= 0 ? c % ORIENT : c);
+export const orientOf = (c: number) => (c >= 0 ? Math.floor(c / ORIENT) % 8 : 0);
+export const oriented = (c: number, o: number) => (c >= 0 ? tileOf(c) + (o & 7) * ORIENT : c);
+/** The tile pixel that a cell in orientation o shows at u, v. */
+export function source(o: number, s: number, u: number, v: number): [number, number] {
+  if (o & 2) v = s - 1 - v;
+  if (o & 4) u = s - 1 - u;
+  return o & 1 ? [v, u] : [u, v];
+}
+export type Turn = 'h' | 'v' | 'cw' | 'ccw';
+// Where each pixel of the turned picture was before: new u, v from old.
+const before: Record<Turn, (u: number, v: number, w: number, h: number) => [number, number]> = {
+  h: (u, v, w) => [w - 1 - u, v],
+  v: (u, v, _w, h) => [u, h - 1 - v],
+  cw: (u, v, _w, h) => [v, h - 1 - u],
+  ccw: (u, v, w) => [w - 1 - v, u],
+};
+const turnTable = {} as Record<Turn, number[]>;
+for (const t of Object.keys(before) as Turn[])
+  turnTable[t] = Array.from({ length: 8 }, (_, o) => {
+    for (let n = 0; n < 8; n++) {
+      let same = true;
+      for (let k = 0; k < 9 && same; k++) {
+        const [a, b] = source(n, 3, k % 3, Math.floor(k / 3)),
+          [c, d] = source(o, 3, ...before[t](k % 3, Math.floor(k / 3), 3, 3));
+        same = a === c && b === d;
+      }
+      if (same) return n;
+    }
+    throw Error('No orientation');
+  });
+/** The orientation after flipping or turning a cell in orientation o. */
+export const turnOrient = (o: number, t: Turn) => turnTable[t][o & 7];
+/** Names of the orientations, as a flip and a clockwise turn. */
+export const ORIENT_NAMES: string[] = [];
+for (const [name, ts] of [
+  ['', []],
+  ['flipped H', ['h']],
+  ['flipped V', ['v']],
+  ['turned 90°', ['cw']],
+  ['turned 180°', ['cw', 'cw']],
+  ['turned 270°', ['ccw']],
+  ['flipped H · turned 90°', ['h', 'cw']],
+  ['flipped H · turned 270°', ['h', 'ccw']],
+] as [string, Turn[]][])
+  ORIENT_NAMES[ts.reduce(turnOrient, 0)] = name;
+/** A square of tile pixels as a cell in orientation o shows them. */
+export function orientPixels<T extends Uint32Array | Uint8Array>(px: T, s: number, o: number): T {
+  if (!o) return px;
+  const out = px.slice() as T;
+  for (let v = 0; v < s; v++)
+    for (let u = 0; u < s; u++) {
+      const [x, y] = source(o, s, u, v);
+      out[v * s + u] = px[y * s + x];
+    }
+  return out;
+}
+/** A square of s × s pixels flipped or turned. */
+export function turnPixels<T extends Uint32Array | Uint8Array>(px: T, s: number, t: Turn): T {
+  const out = px.slice() as T;
+  for (let v = 0; v < s; v++)
+    for (let u = 0; u < s; u++) {
+      const [x, y] = before[t](u, v, s, s);
+      out[v * s + u] = px[y * s + x];
+    }
+  return out;
+}
+/**
+ * A brush flipped or turned as a block: cells move and each cell's orientation turns with
+ * them. Overrides, which are pixels as shown, turn too.
+ */
+export function turnBrush(b: Brush, t: Turn): Brush {
+  const side = t === 'cw' || t === 'ccw',
+    w = side ? b.h : b.w,
+    h = side ? b.w : b.h,
+    cells: number[] = [],
+    over: (Override | undefined)[] = [];
+  for (let v = 0; v < h; v++)
+    for (let u = 0; u < w; u++) {
+      const [x, y] = before[t](u, v, b.w, b.h),
+        k = y * b.w + x,
+        r = b.cells[k],
+        o = b.over?.[k];
+      cells.push(oriented(r, turnOrient(orientOf(r), t)));
+      if (o) {
+        const s = Math.round(Math.sqrt(o.m.length));
+        over.push({ p: turnPixels(o.p, s, t), m: turnPixels(o.m, s, t) });
+      } else over.push(undefined);
+    }
+  return over.some(Boolean) ? { w, h, cells, over } : { w, h, cells };
+}
 export const mapOn = (d?: Doc | null) => !!d?.tilemap?.on;
 /** The most cells per side a map of this tile size may have. */
 export const maxCells = (size: number) => Math.max(1, Math.min(MAX_CELLS, Math.floor(MAX_PIXELS / size)));
@@ -146,12 +273,19 @@ export function drawnTiles(d: Doc, size = d.tilemap!.size): number[] {
 /** How many cells show each tile. */
 export function usage(tm: Tilemap) {
   const n = new Map<number, number>();
-  for (const r of tm.cells) if (r >= 0) n.set(r, (n.get(r) || 0) + 1);
+  for (const c of tm.cells)
+    if (c >= 0) {
+      const r = tileOf(c);
+      n.set(r, (n.get(r) || 0) + 1);
+    }
   return n;
 }
+/** Whether a terrain set marks tile r. */
+export const marked = (tm: Tilemap, r: number) => !!tm.terrains?.some((t) => t.tiles[r]);
 /**
- * Free tiles in reading order: transparent on every layer in every frame and shown by no
- * cell. New tiles go into the first one.
+ * Free tiles in reading order: transparent on every layer in every frame, shown by no
+ * cell and marked by no terrain set, so empty template tiles stay free for drawing. New
+ * tiles go into the first one.
  */
 export function freeTiles(d: Doc): number[] {
   const s = syncFrame(d),
@@ -162,7 +296,8 @@ export function freeTiles(d: Doc): number[] {
     out: number[] = [];
   for (let i = 0; i < g.count; i++) {
     const r = ref(i % g.cols, Math.floor(i / g.cols));
-    if (!used.has(r) && !arrays.some((p) => hasPixels(p, s.w, tileRect(size, r)))) out.push(r);
+    if (used.has(r) || marked(s.tilemap!, r)) continue;
+    if (!arrays.some((p) => hasPixels(p, s.w, tileRect(size, r)))) out.push(r);
   }
   return out;
 }
@@ -410,7 +545,17 @@ function permute(d: Doc, source: (slot: number) => number, remap: (r: number) =>
     if (c.mask) out.mask = move(c.mask, 0xffffffff);
     return out;
   });
-  return { ...moved, tilemap: { ...tm, cells: tm.cells.map((r) => (r >= 0 ? remap(r) : r)) } };
+  const next: Tilemap = {
+    ...tm,
+    cells: tm.cells.map((c) => (c >= 0 ? oriented(remap(tileOf(c)), orientOf(c)) : c)),
+  };
+  // Terrain marks and weights move with their tiles.
+  if (tm.terrains)
+    next.terrains = tm.terrains.map((t) => ({
+      ...t,
+      tiles: Object.fromEntries(Object.entries(t.tiles).map(([k, v]) => [remap(+k), v])),
+    }));
+  return { ...moved, tilemap: next };
 }
 /** Swaps two tiles. The map keeps showing the same pictures. */
 export function swapTiles(d: Doc, a: number, b: number): Doc {
@@ -450,8 +595,14 @@ export function deleteTile(d: Doc, r: number): Doc {
   const at = slotOf(d, r),
     count = grid(d).count,
     tm = d.tilemap!,
-    gone = tm.cells.map((x, i) => (x === r ? i : -1)).filter((i) => i >= 0),
-    cleared = relink({ ...tm, cells: tm.cells.map((x) => (x === r ? EMPTY : x)) }, gone);
+    gone = tm.cells.map((x, i) => (tileOf(x) === r ? i : -1)).filter((i) => i >= 0),
+    cleared = relink({ ...tm, cells: tm.cells.map((x) => (tileOf(x) === r ? EMPTY : x)) }, gone);
+  if (cleared.terrains)
+    cleared.terrains = cleared.terrains.map((t) => {
+      const tiles = { ...t.tiles };
+      delete tiles[r];
+      return { ...t, tiles };
+    });
   return permute(
     d,
     (k) => (k < at ? k : k + 1 < count ? k + 1 : -1),
@@ -467,19 +618,20 @@ export function deleteTile(d: Doc, r: number): Doc {
  * Turns overridden cells into tiles of their own: each gets a free tile (the tileset grows
  * when needed) holding a copy of its tile on every layer and frame, with the override
  * painted on layer and cleared from the other layers. Identical cells share one new tile.
+ * The new tile is drawn as the cell shows it, so the cell loses its orientation.
  */
 export function makeTiles(d: Doc, indices: number[], layer: string): Doc {
   const tm = d.tilemap!,
     size = tm.size,
     w = () => d.w,
-    jobs: { from: number; to: number; o: Override }[] = [],
+    jobs: { from: number; to: number; o: Override; turn: number }[] = [],
     shared = new Map<string, number>(),
     cells = tm.cells.slice(),
     taken = new Set<number>();
   for (const i of indices) {
     const o = tm.overrides?.[i],
       from = tm.cells[i];
-    if (!o || from < 0 || !inGrid(d, from)) continue;
+    if (!o || from < 0 || !inGrid(d, tileOf(from))) continue;
     const key = from + ':' + o.p.join(',') + ':' + o.m.join('');
     let to = shared.get(key);
     if (to == null) {
@@ -488,7 +640,7 @@ export function makeTiles(d: Doc, indices: number[], layer: string): Doc {
       to = c.ref;
       taken.add(to);
       shared.set(key, to);
-      jobs.push({ from, to, o });
+      jobs.push({ from: tileOf(from), to, o, turn: orientOf(from) });
     }
     cells[i] = to;
   }
@@ -496,14 +648,15 @@ export function makeTiles(d: Doc, indices: number[], layer: string): Doc {
   const W = w();
   const copy = (p: Uint32Array, mine: boolean, mask: boolean) => {
     const out = p.slice();
-    for (const { from, to, o } of jobs) {
+    for (const { from, to, o, turn } of jobs) {
       const [fx, fy] = tileRect(size, from),
         [tx, ty] = tileRect(size, to);
       for (let v = 0; v < size; v++)
         for (let u = 0; u < size; u++) {
           const k = v * size + u,
-            t = (ty + v) * W + tx + u;
-          out[t] = p[(fy + v) * W + fx + u];
+            t = (ty + v) * W + tx + u,
+            [su, sv] = source(turn, size, u, v);
+          out[t] = p[(fy + sv) * W + fx + su];
           if (o.m[k] && !mask) out[t] = mine ? o.p[k] : 0;
           else if (o.m[k] && mask && mine) out[t] = 0xffffffff;
         }
@@ -566,7 +719,10 @@ export function renderMap(sheet: Uint32Array, w: number, h: number, tm: Tilemap)
   for (let i = 0; i < cols * rows; i++) {
     const r = tm.cells[i];
     if (!(r >= 0) || refX(r) >= gc || refY(r) >= gr) continue;
-    const px = applyOverride(tilePixels(sheet, w, size, r), tm.overrides?.[i]),
+    const px = applyOverride(
+        orientPixels(tilePixels(sheet, w, size, r), size, orientOf(r)),
+        tm.overrides?.[i],
+      ),
       x = (i % cols) * size,
       y = Math.floor(i / cols) * size;
     for (let v = 0; v < size; v++) out.set(px.subarray(v * size, v * size + size), (y + v) * mw + x);
@@ -603,8 +759,9 @@ export function strokeOverrides(tm: Tilemap, before: Uint32Array, after: Uint32A
 }
 
 /**
- * A Tiled map (JSON, .tmj) and its tileset image. Each distinct overridden cell becomes an
- * extra tile after the tileset's own, in the exported image only.
+ * A Tiled map (JSON, .tmj) and its tileset image. Orientations become Tiled's flip flags,
+ * which use the same bits. Each distinct overridden cell becomes an extra tile, drawn as
+ * shown, after the tileset's own, in the exported image only.
  */
 export function tiledMap(sheet: Uint32Array, w: number, h: number, tm: Tilemap, name: string, image: string) {
   const { size } = tm,
@@ -616,8 +773,8 @@ export function tiledMap(sheet: Uint32Array, w: number, h: number, tm: Tilemap, 
   const data = tm.cells.map((r, i) => {
     if (!(r >= 0) || refX(r) >= gc || refY(r) >= gr) return 0;
     const o = tm.overrides?.[i];
-    if (!o) return refY(r) * gc + refX(r) + 1;
-    const px = applyOverride(tilePixels(sheet, w, size, r), o),
+    if (!o) return refY(r) * gc + refX(r) + 1 + orientOf(r) * ORIENT;
+    const px = applyOverride(orientPixels(tilePixels(sheet, w, size, r), size, orientOf(r)), o),
       key = px.join(',');
     let k = known.get(key);
     if (k == null) {
@@ -678,10 +835,46 @@ export function tiledMap(sheet: Uint32Array, w: number, h: number, tm: Tilemap, 
         columns: gc,
         margin: 0,
         spacing: 0,
+        ...wangSets(tm, gc, gr),
       },
     ],
   };
   return { map, pixels, w: iw, h: ih, extra: extra.length };
+}
+
+/** Terrain sets as Tiled Wang sets, which mark tiles in the same order. */
+function wangSets(tm: Tilemap, gc: number, gr: number) {
+  const sets = tm.terrains || [];
+  if (!sets.length) return {};
+  const id = (k: string) => refY(+k) * gc + refX(+k),
+    fits = (k: string) => refX(+k) < gc && refY(+k) < gr,
+    weights = new Map<number, number>();
+  const wangsets = sets.map((t) => {
+    for (const [k, v] of Object.entries(t.tiles))
+      if (fits(k) && v.w != null && v.w !== 1) weights.set(id(k), v.w);
+    return {
+      name: t.name,
+      type: { Corners: 'corner', Sides: 'edge', Both: 'mixed' }[t.mode],
+      tile: -1,
+      colors: t.terrains.map((c) => ({ name: c.name, color: c.color, tile: -1, probability: 1 })),
+      wangtiles: Object.entries(t.tiles)
+        .filter(([k]) => fits(k))
+        // Corner sets keep only corners and edge sets only sides, as Tiled expects.
+        .map(([k, v]) => ({
+          tileid: id(k),
+          wangid: v.m
+            .slice(0, 8)
+            .map((x, i) => (t.mode === 'Both' || i % 2 === (t.mode === 'Corners' ? 1 : 0) ? x : 0)),
+        })),
+    };
+  });
+  const out: any = { wangsets };
+  if (weights.size) out.tiles = [...weights].map(([id, probability]) => ({ id, probability }));
+  const flips = sets.some((t) => t.flips),
+    turns = sets.some((t) => t.turns);
+  if (flips || turns)
+    out.transformations = { hflip: flips, vflip: flips, rotate: turns, preferuntransformed: true };
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +894,7 @@ export function repairTilemap(raw: any): Tilemap | undefined {
     list = Array.isArray(raw.cells) ? raw.cells : [],
     cells = Array.from({ length: cols * rows }, (_, i) => {
       const r = list[i];
-      return Number.isInteger(r) && r >= 0 && r % REF < 8192 && r / REF < 8192 ? r : EMPTY;
+      return Number.isInteger(r) && r >= 0 && r < 8 * ORIENT && r % REF < 8192 ? r : EMPTY;
     });
   const tm: Tilemap = { on: raw.on !== false, size, cols, rows, cells };
   const stamps = (Array.isArray(raw.stamps) ? raw.stamps : [])
@@ -713,12 +906,70 @@ export function repairTilemap(raw: any): Tilemap | undefined {
         whole(s.h, 1, MAX_CELLS) &&
         Array.isArray(s.cells) &&
         s.cells.length === s.w * s.h &&
-        s.cells.every((r) => Number.isInteger(r) && r >= EMPTY),
+        s.cells.every((r) => Number.isInteger(r) && r >= EMPTY && r < 8 * ORIENT),
     )
     .map((s) => ({ name: s.name, w: s.w, h: s.h, cells: s.cells.slice() }));
   if (stamps.length) tm.stamps = stamps;
+  const terrains = repairTerrains(raw.terrains);
+  if (terrains.length) tm.terrains = terrains;
   return tm;
 }
+/** Terrain sets read from a file: broken sets are dropped and broken marks cleared. */
+export function repairTerrains(raw: any): TerrainSet[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TerrainSet[] = [];
+  for (const t of raw.slice(0, MAX_TERRAIN_SETS)) {
+    if (!t || typeof t !== 'object' || !TERRAIN_MODES.includes(t.mode)) continue;
+    const terrains = (Array.isArray(t.terrains) ? t.terrains : [])
+      .slice(0, MAX_TERRAINS)
+      .map((c, i) => ({
+        name: typeof c?.name === 'string' ? c.name : 'Terrain ' + (i + 1),
+        color:
+          typeof c?.color === 'string' && /^#[\da-f]{6}$/i.test(c.color) ? c.color : TERRAIN_COLORS[i % 16],
+      }));
+    if (!terrains.length) continue;
+    const tiles: Record<string, TileMarks> = {};
+    for (const [k, v] of Object.entries((t.tiles && typeof t.tiles === 'object' ? t.tiles : {}) as any)) {
+      const r = Number(k),
+        m = (v as any)?.m,
+        w = (v as any)?.w;
+      if (!whole(r, 0, ORIENT - 1) || refX(r) >= 8192 || !Array.isArray(m) || m.length !== 9) continue;
+      const marks = m.map((x) => (whole(x, 0, terrains.length) ? x : 0)),
+        entry: TileMarks = { m: marks };
+      if (whole(w, 0, MAX_WEIGHT) && w !== 1) entry.w = w;
+      tiles[r] = entry;
+    }
+    const set: TerrainSet = {
+      name: typeof t.name === 'string' ? t.name : 'Terrain set ' + (out.length + 1),
+      mode: t.mode,
+      terrains,
+      tiles,
+    };
+    if (t.flips === true) set.flips = true;
+    if (t.turns === true) set.turns = true;
+    out.push(set);
+  }
+  return out;
+}
+/** Colors for new terrains, distinct on light and dark tiles. */
+export const TERRAIN_COLORS = [
+  '#4CC46A',
+  '#C8873A',
+  '#3E8EE8',
+  '#E8D33E',
+  '#B45CE0',
+  '#E85A5A',
+  '#3ED7D0',
+  '#F08DC0',
+  '#8A9A5B',
+  '#7A5230',
+  '#2B4FA8',
+  '#F5F5F5',
+  '#5A5A5A',
+  '#FF9F1C',
+  '#6BE84F',
+  '#A61E4D',
+];
 /** Adds an override read from a file when it fits a cell that shows a tile. */
 export function readOverride(tm: Tilemap, key: string, p?: Uint8Array, m?: Uint8Array) {
   const i = Number(key),
@@ -728,3 +979,10 @@ export function readOverride(tm: Tilemap, key: string, p?: Uint8Array, m?: Uint8
   tm.overrides = { ...tm.overrides, [i]: { p: new Uint32Array(p.slice().buffer), m: m.slice() } };
   return true;
 }
+
+/** Whether a map needs PIXA version 4: terrain sets, or a cell or stamp flipped or turned. */
+export const needsV4 = (tm?: Tilemap) =>
+  !!tm &&
+  (!!tm.terrains?.length ||
+    tm.cells.some((c) => orientOf(c)) ||
+    !!tm.stamps?.some((s) => s.cells.some((c) => orientOf(c))));
